@@ -25,6 +25,7 @@ export interface CoverInfo {
   city: string;
   year: string;
   logoDataUrl: string | null;
+  logoSizeCm?: number;
 }
 
 export interface FormatConfig {

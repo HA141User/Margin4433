@@ -368,9 +368,10 @@ export function buildPdfDefinition(
     });
   }
   if (cover.logoDataUrl) {
+    const logoPt = cmToPt(cover.logoSizeCm ?? 5);
     coverStack.push({
       image: cover.logoDataUrl,
-      fit: [110, 110],
+      fit: [logoPt, logoPt],
       alignment: "center",
       margin: [0, 12, 0, 24],
     });

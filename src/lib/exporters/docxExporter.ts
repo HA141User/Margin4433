@@ -310,7 +310,8 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   if (cover.logoDataUrl) {
     const logo = decodeDataUrlImage(cover.logoDataUrl);
     if (logo) {
-      const maxBoxPx = 130;
+      const logoSizeCm = cover.logoSizeCm ?? 5;
+      const maxBoxPx = Math.round((logoSizeCm / 2.54) * 96);
       const scale = Math.min(maxBoxPx / logo.width, maxBoxPx / logo.height);
       const logoW = Math.max(1, Math.round(logo.width * scale));
       const logoH = Math.max(1, Math.round(logo.height * scale));

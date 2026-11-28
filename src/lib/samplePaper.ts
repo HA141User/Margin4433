@@ -20,6 +20,7 @@ export function createBlankPaper(): PaperDocument {
       city: "",
       year: new Date().getFullYear().toString(),
       logoDataUrl: null,
+      logoSizeCm: 5,
     },
     formatConfig: { ...DEFAULT_FORMAT_CONFIG },
     frontMatter: {
@@ -160,6 +161,7 @@ export function createSamplePaper(): PaperDocument {
       city: "JAKARTA",
       year: "2026",
       logoDataUrl: null,
+      logoSizeCm: 5,
     },
     formatConfig: { ...DEFAULT_FORMAT_CONFIG },
     frontMatter: {

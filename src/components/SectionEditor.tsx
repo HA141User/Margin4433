@@ -316,18 +316,55 @@ export function SectionEditor({
                     Logo Instansi
                   </span>
                   {cover.logoDataUrl ? (
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-1 flex-wrap items-center gap-3">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={cover.logoDataUrl}
                         alt="Logo"
-                        className="h-8 w-8 object-contain"
+                        className="h-9 w-9 rounded border border-zinc-200 bg-white p-0.5 object-contain"
                       />
-                      <span className="font-mono text-[11px] text-zinc-500">
-                        Logo aktif
-                      </span>
+                      <div className="flex flex-1 items-center gap-2 min-w-[160px]">
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          Ukuran
+                        </span>
+                        <input
+                          type="range"
+                          aria-label="Ukuran logo kampus dalam cm"
+                          min={2.5}
+                          max={8}
+                          step={0.5}
+                          value={cover.logoSizeCm ?? 5}
+                          onChange={(e) =>
+                            updateCover({
+                              logoSizeCm: parseFloat(e.target.value) || 5,
+                            })
+                          }
+                          className="h-1 flex-1 cursor-pointer accent-zinc-900"
+                        />
+                        <input
+                          type="number"
+                          aria-label="Nilai ukuran logo dalam cm"
+                          min={2.5}
+                          max={8}
+                          step={0.5}
+                          value={cover.logoSizeCm ?? 5}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            updateCover({
+                              logoSizeCm: Number.isFinite(v)
+                                ? Math.max(2.5, Math.min(8, v))
+                                : 5,
+                            });
+                          }}
+                          className="w-12 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-right font-mono text-[11px] text-zinc-800 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                        />
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          cm
+                        </span>
+                      </div>
                       <button
                         type="button"
+                        aria-label="Hapus logo kampus"
                         onClick={() => updateCover({ logoDataUrl: null })}
                         className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 hover:text-red-600"
                       >

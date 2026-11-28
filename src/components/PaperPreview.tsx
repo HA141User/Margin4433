@@ -440,12 +440,16 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               </div>
 
               {cover.logoDataUrl ? (
-                <div className="my-6">
+                <div className="my-6 flex items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={cover.logoDataUrl}
                     alt="Logo"
-                    className="mx-auto h-36 w-36 object-contain"
+                    style={{
+                      width: `${cover.logoSizeCm ?? 5}cm`,
+                      height: `${cover.logoSizeCm ?? 5}cm`,
+                    }}
+                    className="mx-auto object-contain"
                   />
                 </div>
               ) : (

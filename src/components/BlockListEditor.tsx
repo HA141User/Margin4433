@@ -750,7 +750,7 @@ export function BlockListEditor({
                   alt={block.caption || "Gambar makalah"}
                   className="mx-auto max-h-44 object-contain"
                 />
-                <div className="mt-2 flex items-center gap-3 border-t border-zinc-200/80 pt-2">
+                <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-zinc-200/80 pt-2">
                   <input
                     type="text"
                     aria-label="Keterangan gambar"
@@ -759,25 +759,45 @@ export function BlockListEditor({
                       updateBlock(idx, { ...block, caption: e.target.value })
                     }
                     placeholder="Keterangan gambar (mis. Gambar 1. Arsitektur Sistem)"
-                    className="flex-1 bg-transparent text-xs text-zinc-700 focus:outline-none"
+                    className="min-w-[160px] flex-1 bg-transparent text-xs text-zinc-700 focus:outline-none"
                   />
-                  <label className="flex items-center gap-1 font-mono text-[11px] text-zinc-500">
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-zinc-500">
                     <span>Lebar</span>
                     <input
-                      type="number"
+                      type="range"
+                      aria-label="Geser lebar gambar dalam cm"
                       min={4}
                       max={14}
+                      step={0.5}
                       value={block.widthCm || 10}
                       onChange={(e) =>
                         updateBlock(idx, {
                           ...block,
-                          widthCm: Number(e.target.value) || 10,
+                          widthCm: parseFloat(e.target.value) || 10,
                         })
                       }
-                      className="w-11 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-right text-zinc-800"
+                      className="h-1 w-20 cursor-pointer accent-zinc-900"
+                    />
+                    <input
+                      type="number"
+                      aria-label="Lebar gambar dalam cm"
+                      min={4}
+                      max={14}
+                      step={0.5}
+                      value={block.widthCm || 10}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        updateBlock(idx, {
+                          ...block,
+                          widthCm: Number.isFinite(v)
+                            ? Math.max(4, Math.min(14, v))
+                            : 10,
+                        });
+                      }}
+                      className="w-12 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-right text-zinc-800"
                     />
                     <span>cm</span>
-                  </label>
+                  </div>
                 </div>
               </div>
             )}
