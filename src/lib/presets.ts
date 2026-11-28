@@ -132,8 +132,8 @@ export function formatSubSectionPrefix(
 }
 
 /**
- * Normalizes list levels array (clamped to 0..2, ensuring first item starts at 0
- * and no item jumps more than +1 level relative to previous item).
+ * Normalizes list levels array (clamped cleanly to 0..2).
+ * Allows indenting any item (including the first item) freely just like Word/Google Docs.
  */
 export function normalizeListLevels(
   itemCount: number,
@@ -143,8 +143,7 @@ export function normalizeListLevels(
   for (let i = 0; i < itemCount; i++) {
     const raw = rawLevels?.[i] ?? 0;
     const clamped = Math.max(0, Math.min(2, Math.floor(raw)));
-    const maxAllowed = i === 0 ? 0 : out[i - 1] + 1;
-    out.push(Math.min(clamped, maxAllowed));
+    out.push(clamped);
   }
   return out;
 }

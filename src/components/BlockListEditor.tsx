@@ -123,6 +123,12 @@ export function BlockListEditor({
   ) => {
     const el = e.currentTarget;
 
+    if (e.key === "Tab") {
+      e.preventDefault();
+      updateBlock(idx, { ...block, indent: !e.shiftKey });
+      return;
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       const start = el.selectionStart ?? block.text.length;
@@ -179,7 +185,7 @@ export function BlockListEditor({
     const item = block.items[itemIdx] || "";
     const curLevel = normalizedLevels[itemIdx] ?? 0;
 
-    // Tab / Shift+Tab -> Indent or Outdent list item
+    // Tab / Shift+Tab -> Indent or Outdent list item freely (levels 0..2)
     if (e.key === "Tab") {
       e.preventDefault();
       const nextLevels = [...normalizedLevels];
@@ -191,15 +197,12 @@ export function BlockListEditor({
             levels: normalizeListLevels(block.items.length, nextLevels),
           });
         }
-      } else if (itemIdx > 0) {
-        const maxAllowed = Math.min(2, normalizedLevels[itemIdx - 1] + 1);
-        if (curLevel < maxAllowed) {
-          nextLevels[itemIdx] = curLevel + 1;
-          updateBlock(blockIdx, {
-            ...block,
-            levels: normalizeListLevels(block.items.length, nextLevels),
-          });
-        }
+      } else if (curLevel < 2) {
+        nextLevels[itemIdx] = curLevel + 1;
+        updateBlock(blockIdx, {
+          ...block,
+          levels: normalizeListLevels(block.items.length, nextLevels),
+        });
       }
       return;
     }
@@ -474,7 +477,7 @@ export function BlockListEditor({
                   return (
                     <div
                       key={itemIdx}
-                      className={`flex items-start gap-2 ${padClass}`}
+                      className={`group/item flex items-start gap-2 ${padClass}`}
                     >
                       <span className="w-6 shrink-0 pt-1 text-right font-mono text-xs text-zinc-400 select-none">
                         {listMeta.markers[itemIdx]}
@@ -511,6 +514,50 @@ export function BlockListEditor({
                               : "Ketik sub-poin (Shift+Tab kembali ke poin utama)..."
                           }
                         />
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5 pt-1 opacity-0 transition group-hover/item:opacity-100 group-focus-within/item:opacity-100">
+                        <button
+                          type="button"
+                          aria-label="Kurangi indentasi sub-poin"
+                          disabled={lvl === 0}
+                          onClick={() => {
+                            if (lvl === 0) return;
+                            const nextLevels = [...listMeta.levels];
+                            nextLevels[itemIdx] = lvl - 1;
+                            updateBlock(idx, {
+                              ...block,
+                              levels: normalizeListLevels(
+                                block.items.length,
+                                nextLevels
+                              ),
+                            });
+                          }}
+                          title="Geser kiri (Shift+Tab)"
+                          className="rounded px-1 font-mono text-[10px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-25"
+                        >
+                          ⇤
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Jorokkan jadi sub-poin"
+                          disabled={lvl >= 2}
+                          onClick={() => {
+                            if (lvl >= 2) return;
+                            const nextLevels = [...listMeta.levels];
+                            nextLevels[itemIdx] = lvl + 1;
+                            updateBlock(idx, {
+                              ...block,
+                              levels: normalizeListLevels(
+                                block.items.length,
+                                nextLevels
+                              ),
+                            });
+                          }}
+                          title="Jadikan sub-poin (Tab)"
+                          className="rounded px-1 font-mono text-[10px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-25"
+                        >
+                          ⇥
+                        </button>
                       </div>
                     </div>
                   );
