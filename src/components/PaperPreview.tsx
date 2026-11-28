@@ -376,9 +376,15 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                     {cover.paperTypeLabel}
                   </div>
                 )}
-                <div className="text-[14pt] font-bold uppercase leading-snug">
-                  {cover.title || "JUDUL MAKALAH"}
-                </div>
+                {cover.title.trim() ? (
+                  <div className="text-[14pt] font-bold uppercase leading-snug">
+                    {cover.title}
+                  </div>
+                ) : (
+                  <div className="text-[14pt] font-bold uppercase leading-snug text-zinc-300">
+                    JUDUL MAKALAH ANDA
+                  </div>
+                )}
                 {cover.subtitle.trim() && (
                   <div className="pt-1 leading-relaxed">
                     <FormattedInline text={cover.subtitle} />
@@ -400,7 +406,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               )}
 
               <div className="w-full space-y-5">
-                {(cover.courseName.trim() || cover.lecturerName.trim()) && (
+                {cover.courseName.trim() || cover.lecturerName.trim() ? (
                   <div className="space-y-1">
                     {cover.courseName.trim() && (
                       <div>Mata Kuliah: {cover.courseName}</div>
@@ -409,9 +415,14 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                       <div>Dosen Pengampu: {cover.lecturerName}</div>
                     )}
                   </div>
+                ) : (
+                  <div className="space-y-1 text-zinc-300">
+                    <div>Mata Kuliah: ...</div>
+                    <div>Dosen Pengampu: ...</div>
+                  </div>
                 )}
 
-                {validAuthors.length > 0 && (
+                {validAuthors.length > 0 ? (
                   <div>
                     <div className="mb-2 font-bold">Disusun Oleh:</div>
                     <div className="mx-auto max-w-xs space-y-1">
@@ -423,14 +434,32 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                       ))}
                     </div>
                   </div>
+                ) : (
+                  <div className="text-zinc-300">
+                    <div className="mb-1 font-bold">Disusun Oleh:</div>
+                    <div>Nama Mahasiswa (NIM)</div>
+                  </div>
                 )}
               </div>
 
               <div className="space-y-1 pt-8 font-bold uppercase">
-                {cover.programStudy && <div>{cover.programStudy}</div>}
-                {cover.faculty && <div>{cover.faculty}</div>}
-                {cover.university && <div>{cover.university}</div>}
-                {cover.city && <div>{cover.city}</div>}
+                {cover.programStudy || cover.faculty || cover.university ? (
+                  <>
+                    {cover.programStudy && <div>{cover.programStudy}</div>}
+                    {cover.faculty && <div>{cover.faculty}</div>}
+                    {cover.university && <div>{cover.university}</div>}
+                  </>
+                ) : (
+                  <div className="space-y-1 text-zinc-300">
+                    <div>PROGRAM STUDI ...</div>
+                    <div>NAMA PERGURUAN TINGGI</div>
+                  </div>
+                )}
+                {cover.city ? (
+                  <div>{cover.city}</div>
+                ) : (
+                  <div className="text-zinc-300">KOTA</div>
+                )}
                 {cover.year && <div>{cover.year}</div>}
               </div>
             </div>

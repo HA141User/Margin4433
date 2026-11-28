@@ -2,7 +2,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import JSZip from "jszip";
-import { SAMPLE_MESSY_RAW_TEXT, createDefaultPaper } from "@/lib/samplePaper";
+import {
+  SAMPLE_MESSY_RAW_TEXT,
+  createBlankPaper,
+  createDefaultPaper,
+} from "@/lib/samplePaper";
 import { parseRawTextToPaper } from "@/lib/parser/textClassifier";
 import { parseDocxBufferToPaper } from "@/lib/parser/docxImporter";
 import { generateDocxUint8Array } from "@/lib/exporters/docxExporter";
@@ -125,5 +129,14 @@ Santoso, B. (2025). Metodologi Penulisan Ilmiah. Jakarta: Penerbit Kampus.`;
 
     const header = new TextDecoder().decode(pdfBytes.slice(0, 5));
     expect(header).toBe("%PDF-");
+  });
+
+  it("cleanly exports a blank skeleton paper to both .docx and .pdf without errors", async () => {
+    const blank = createBlankPaper();
+    const docxBytes = await generateDocxUint8Array(blank);
+    const pdfBytes = await generatePdfUint8Array(blank);
+
+    expect(docxBytes.byteLength).toBeGreaterThan(2000);
+    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
   });
 });

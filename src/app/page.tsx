@@ -5,7 +5,8 @@ import { saveAs } from "file-saver";
 import {
   FileUp,
   ChevronDown,
-  RotateCcw,
+  FilePlus2,
+  BookOpenCheck,
   FileText,
   FileType2,
 } from "lucide-react";
@@ -18,10 +19,14 @@ import {
 } from "@/components/SectionEditor";
 import { generateDocxBlob } from "@/lib/exporters/docxExporter";
 import { generatePdfBlob } from "@/lib/exporters/pdfExporter";
-import { createDefaultPaper } from "@/lib/samplePaper";
+import {
+  createBlankPaper,
+  createSamplePaper,
+  isPaperSubstantiallyEmpty,
+} from "@/lib/samplePaper";
 import { PaperDocument } from "@/types/paper";
 
-const STORAGE_KEY = "automakalah_draft_v1";
+const STORAGE_KEY = "automakalah_draft_v2";
 
 function makeSafeFilename(title: string): string {
   const slug = title
@@ -34,7 +39,7 @@ function makeSafeFilename(title: string): string {
 
 function loadInitialDraft(): PaperDocument {
   if (typeof window === "undefined") {
-    return createDefaultPaper();
+    return createBlankPaper();
   }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -47,7 +52,7 @@ function loadInitialDraft(): PaperDocument {
   } catch {
     // Ignore corrupt draft
   }
-  return createDefaultPaper();
+  return createBlankPaper();
 }
 
 const emptySubscribe = () => () => {};
@@ -75,12 +80,15 @@ function PaperWorkbench() {
   const [activeAnchor, setActiveAnchor] = useState<SectionAnchorId>("cover");
   const [showSetupPopover, setShowSetupPopover] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showDocMenu, setShowDocMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [dismissedBanner, setDismissedBanner] = useState(false);
   const [mobilePane, setMobilePane] = useState<"editor" | "preview">("editor");
   const [exportingType, setExportingType] = useState<"docx" | "pdf" | null>(
     null
   );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const docMenuRef = useRef<HTMLDivElement | null>(null);
   const exportRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -92,15 +100,21 @@ function PaperWorkbench() {
   }, [paper]);
 
   useEffect(() => {
-    if (!showExportMenu) return;
+    if (!showExportMenu && !showDocMenu) return;
     const handleOutside = (e: MouseEvent) => {
       if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
         setShowExportMenu(false);
       }
+      if (
+        docMenuRef.current &&
+        !docMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowDocMenu(false);
+      }
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [showExportMenu]);
+  }, [showExportMenu, showDocMenu]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -141,12 +155,34 @@ function PaperWorkbench() {
     }
   };
 
-  const handleResetTemplate = () => {
-    const fresh = createDefaultPaper();
-    setPaper(fresh);
+  const handleNewBlankPaper = () => {
+    setShowDocMenu(false);
+    if (!isPaperSubstantiallyEmpty(paper)) {
+      const ok = window.confirm(
+        "Kosongkan seluruh naskah saat ini dan mulai dari kerangka baru?"
+      );
+      if (!ok) return;
+    }
+    setPaper(createBlankPaper());
     setActiveAnchor("cover");
-    showToast("Naskah dikembalikan ke draf standar");
+    setDismissedBanner(false);
+    showToast("Kerangka makalah baru siap diisi");
   };
+
+  const handleLoadSamplePaper = () => {
+    setShowDocMenu(false);
+    if (!isPaperSubstantiallyEmpty(paper)) {
+      const ok = window.confirm(
+        "Ganti isi naskah saat ini dengan contoh makalah lengkap?"
+      );
+      if (!ok) return;
+    }
+    setPaper(createSamplePaper());
+    setActiveAnchor("cover");
+    showToast("Contoh makalah lengkap berhasil dimuat");
+  };
+
+  const isBlank = isPaperSubstantiallyEmpty(paper);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-zinc-50">
@@ -166,12 +202,60 @@ function PaperWorkbench() {
           <span className="hidden h-4 w-px bg-zinc-200 md:block" />
 
           <span className="hidden max-w-xs truncate text-xs text-zinc-400 md:block">
-            {paper.cover.title || "Tanpa Judul"}
+            {paper.cover.title.trim() || "Draf Makalah Baru"}
           </span>
         </div>
 
         {/* Right: Clean Monochrome Workbench Controls */}
         <div className="flex items-center gap-2">
+          {/* Document Menu (Blank / Sample) */}
+          <div ref={docMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowDocMenu((v) => !v)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
+            >
+              <span>Dokumen</span>
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            </button>
+
+            {showDocMenu && (
+              <div className="absolute right-0 top-10 z-50 w-60 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl">
+                <button
+                  type="button"
+                  onClick={handleNewBlankPaper}
+                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
+                >
+                  <FilePlus2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-900">
+                      Dokumen Baru (Kosong)
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      Mulai bersih dengan kerangka BAB I–III
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLoadSamplePaper}
+                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
+                >
+                  <BookOpenCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-900">
+                      Muat Contoh Lengkap
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      Isi contoh makalah jadi untuk uji coba
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setShowImportModal(true)}
@@ -190,15 +274,6 @@ function PaperWorkbench() {
               setPaper({ ...paper, formatConfig: nextConfig })
             }
           />
-
-          <button
-            type="button"
-            onClick={handleResetTemplate}
-            title="Reset ke contoh awal"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-900"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
 
           {/* Unified Single Primary Export Button */}
           <div ref={exportRef} className="relative">
@@ -295,6 +370,10 @@ function PaperWorkbench() {
             activeAnchor={activeAnchor}
             onSelectAnchor={setActiveAnchor}
             onChangePaper={setPaper}
+            isBlankBannerVisible={isBlank && !dismissedBanner}
+            onDismissBlankBanner={() => setDismissedBanner(true)}
+            onOpenImportModal={() => setShowImportModal(true)}
+            onLoadSamplePaper={handleLoadSamplePaper}
           />
         </main>
 

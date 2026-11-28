@@ -97,6 +97,7 @@ function renderContentBlocksToDocx(
 
   for (const block of blocks) {
     if (block.type === "paragraph") {
+      if (!block.text.trim()) continue;
       const alignment =
         block.align === "center"
           ? AlignmentType.CENTER
@@ -116,7 +117,9 @@ function renderContentBlocksToDocx(
         })
       );
     } else if (block.type === "list") {
-      block.items.forEach((item) => {
+      const nonEmptyItems = block.items.filter((it) => it.trim().length > 0);
+      if (nonEmptyItems.length === 0) continue;
+      nonEmptyItems.forEach((item) => {
         out.push(
           new Paragraph({
             alignment: AlignmentType.JUSTIFIED,

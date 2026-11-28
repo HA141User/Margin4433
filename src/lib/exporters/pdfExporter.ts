@@ -105,6 +105,7 @@ function renderBlocksToPdfContent(
 
   for (const block of blocks) {
     if (block.type === "paragraph") {
+      if (!block.text.trim()) continue;
       const align = block.align || "justify";
       out.push({
         text: inlineRunsToPdfText(block.text),
@@ -115,7 +116,9 @@ function renderBlocksToPdfContent(
         margin: [0, 0, 0, 6],
       });
     } else if (block.type === "list") {
-      const listItems = block.items.map((item) => ({
+      const nonEmptyItems = block.items.filter((it) => it.trim().length > 0);
+      if (nonEmptyItems.length === 0) continue;
+      const listItems = nonEmptyItems.map((item) => ({
         text: inlineRunsToPdfText(item),
         alignment: "justify" as const,
         lineHeight,

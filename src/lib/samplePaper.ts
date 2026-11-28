@@ -1,12 +1,141 @@
 import { DEFAULT_FORMAT_CONFIG, createId } from "@/lib/presets";
 import { PaperDocument } from "@/types/paper";
 
-export function createDefaultPaper(): PaperDocument {
+/**
+ * Clean empty academic paper skeleton used as the default initial state
+ * so students can start writing immediately without deleting dummy text.
+ */
+export function createBlankPaper(): PaperDocument {
   return {
     cover: {
       paperTypeLabel: "MAKALAH",
-      title: "PENERAPAN TEKNOLOGI KECERDASAN BUATAN DALAM MENINGKATKAN EFEKTIVITAS PEMBELAJARAN DI PERGURUAN TINGGI",
-      subtitle: "Disusun untuk Memenuhi Tugas Mata Kuliah Pengantar Teknologi Informasi",
+      title: "",
+      subtitle: "",
+      courseName: "",
+      lecturerName: "",
+      authors: [{ id: createId("author"), name: "", nim: "" }],
+      programStudy: "",
+      faculty: "",
+      university: "",
+      city: "",
+      year: new Date().getFullYear().toString(),
+      logoDataUrl: null,
+    },
+    formatConfig: { ...DEFAULT_FORMAT_CONFIG },
+    frontMatter: {
+      includeKataPengantar: true,
+      kataPengantarTitle: "KATA PENGANTAR",
+      kataPengantarBlocks: [
+        {
+          id: createId("p"),
+          type: "paragraph",
+          text: "",
+          indent: true,
+        },
+      ],
+      signatureCityDate: "",
+      signatureLabel: "Penulis",
+      includeDaftarIsi: true,
+    },
+    chapters: [
+      {
+        id: createId("ch"),
+        title: "PENDAHULUAN",
+        blocks: [],
+        sections: [
+          {
+            id: createId("sec"),
+            title: "Latar Belakang",
+            blocks: [
+              { id: createId("p"), type: "paragraph", text: "", indent: true },
+            ],
+            children: [],
+          },
+          {
+            id: createId("sec"),
+            title: "Rumusan Masalah",
+            blocks: [
+              { id: createId("list"), type: "list", ordered: true, items: [""] },
+            ],
+            children: [],
+          },
+          {
+            id: createId("sec"),
+            title: "Tujuan Penulisan",
+            blocks: [
+              { id: createId("list"), type: "list", ordered: true, items: [""] },
+            ],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: createId("ch"),
+        title: "PEMBAHASAN",
+        blocks: [],
+        sections: [
+          {
+            id: createId("sec"),
+            title: "Landasan Teori",
+            blocks: [
+              { id: createId("p"), type: "paragraph", text: "", indent: true },
+            ],
+            children: [],
+          },
+          {
+            id: createId("sec"),
+            title: "Pembahasan Materi",
+            blocks: [
+              { id: createId("p"), type: "paragraph", text: "", indent: true },
+            ],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: createId("ch"),
+        title: "PENUTUP",
+        blocks: [],
+        sections: [
+          {
+            id: createId("sec"),
+            title: "Kesimpulan",
+            blocks: [
+              { id: createId("p"), type: "paragraph", text: "", indent: true },
+            ],
+            children: [],
+          },
+          {
+            id: createId("sec"),
+            title: "Saran",
+            blocks: [
+              { id: createId("p"), type: "paragraph", text: "", indent: true },
+            ],
+            children: [],
+          },
+        ],
+      },
+    ],
+    bibliography: {
+      includeDaftarPustaka: true,
+      title: "DAFTAR PUSTAKA",
+      autoSortAlphabetical: true,
+      items: [{ id: createId("bib"), text: "" }],
+    },
+  };
+}
+
+/**
+ * Complete filled sample academic paper for 1-click demo and automated testing.
+ */
+export function createSamplePaper(): PaperDocument {
+  return {
+    cover: {
+      paperTypeLabel: "MAKALAH",
+      title:
+        "PENERAPAN TEKNOLOGI KECERDASAN BUATAN DALAM MENINGKATKAN EFEKTIVITAS PEMBELAJARAN DI PERGURUAN TINGGI",
+      subtitle:
+        "Disusun untuk Memenuhi Tugas Mata Kuliah Pengantar Teknologi Informasi",
       courseName: "Pengantar Teknologi Informasi",
       lecturerName: "Dr. Budi Santoso, S.Kom., M.Kom.",
       authors: [
@@ -28,7 +157,7 @@ export function createDefaultPaper(): PaperDocument {
         {
           id: createId("p"),
           type: "paragraph",
-          text: "Puji syukur kehadirat Tuhan Yang Maha Esa atas segala rahmat dan karunia-Nya sehingga penulis dapat menyelesaikan makalah yang berjudul \"Penerapan Teknologi Kecerdasan Buatan dalam Meningkatkan Efektivitas Pembelajaran di Perguruan Tinggi\" tepat pada waktunya.",
+          text: 'Puji syukur kehadirat Tuhan Yang Maha Esa atas segala rahmat dan karunia-Nya sehingga penulis dapat menyelesaikan makalah yang berjudul "Penerapan Teknologi Kecerdasan Buatan dalam Meningkatkan Efektivitas Pembelajaran di Perguruan Tinggi" tepat pada waktunya.',
           indent: true,
         },
         {
@@ -215,6 +344,37 @@ export function createDefaultPaper(): PaperDocument {
       ],
     },
   };
+}
+
+export const createDefaultPaper = createSamplePaper;
+
+export function isPaperSubstantiallyEmpty(paper: PaperDocument): boolean {
+  if (paper.cover.title.trim()) return false;
+  if (paper.cover.courseName.trim()) return false;
+  if (paper.cover.authors.some((a) => a.name.trim() || a.nim.trim())) {
+    return false;
+  }
+  for (const ch of paper.chapters) {
+    if (
+      ch.blocks.some(
+        (b) => b.type === "paragraph" && b.text.trim().length > 0
+      )
+    ) {
+      return false;
+    }
+    for (const sec of ch.sections) {
+      if (
+        sec.blocks.some(
+          (b) =>
+            (b.type === "paragraph" && b.text.trim().length > 0) ||
+            (b.type === "list" && b.items.some((i) => i.trim().length > 0))
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export const SAMPLE_MESSY_RAW_TEXT = `MAKALAH

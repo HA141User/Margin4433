@@ -31,6 +31,10 @@ interface SectionEditorProps {
   activeAnchor: SectionAnchorId;
   onSelectAnchor: (anchor: SectionAnchorId) => void;
   onChangePaper: (next: PaperDocument) => void;
+  isBlankBannerVisible?: boolean;
+  onDismissBlankBanner?: () => void;
+  onOpenImportModal?: () => void;
+  onLoadSamplePaper?: () => void;
 }
 
 export function SectionEditor({
@@ -38,6 +42,10 @@ export function SectionEditor({
   activeAnchor,
   onSelectAnchor,
   onChangePaper,
+  isBlankBannerVisible,
+  onDismissBlankBanner,
+  onOpenImportModal,
+  onLoadSamplePaper,
 }: SectionEditorProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -213,6 +221,45 @@ export function SectionEditor({
         className="flex-1 overflow-y-auto px-6 py-8 sm:px-10"
       >
         <div className="mx-auto max-w-[680px] pb-28">
+          {/* Quick Start Banner when Workspace is Empty */}
+          {isBlankBannerVisible && (
+            <div className="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600">
+              <span>
+                Kerangka makalah kosong siap diisi. Punya draf sebelumnya?
+              </span>
+              <div className="flex items-center gap-2">
+                {onOpenImportModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenImportModal}
+                    className="rounded border border-zinc-300 bg-white px-2.5 py-1 font-medium text-zinc-800 hover:bg-zinc-100"
+                  >
+                    Impor .docx / Teks
+                  </button>
+                )}
+                {onLoadSamplePaper && (
+                  <button
+                    type="button"
+                    onClick={onLoadSamplePaper}
+                    className="rounded border border-zinc-300 bg-white px-2.5 py-1 font-medium text-zinc-800 hover:bg-zinc-100"
+                  >
+                    Lihat Contoh Jadi
+                  </button>
+                )}
+                {onDismissBlankBanner && (
+                  <button
+                    type="button"
+                    onClick={onDismissBlankBanner}
+                    className="p-0.5 text-zinc-400 hover:text-zinc-800"
+                    title="Tutup petunjuk"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* ==================== SECTION: COVER ==================== */}
           <section
             data-editor-anchor="cover"
