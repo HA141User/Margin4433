@@ -101,8 +101,8 @@ automakalah/
 
 ```bash
 # 1. Clone repositori
-git clone https://github.com/<username-anda>/automakalah.git
-cd automakalah
+https://github.com/HA141User/Margin4433.git
+cd Margin4433
 
 # 2. Pasang seluruh dependensi
 npm install
