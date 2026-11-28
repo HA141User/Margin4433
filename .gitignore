@@ -1,7 +1,10 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# =============================================================================
+# AutoMakalah — Git Ignore Configuration
+# =============================================================================
 
-# dependencies
-/node_modules
+# Dependencies & local package caches
+/node_modules/
+/.npm-cache/
 /.pnp
 .pnp.*
 .yarn/*
@@ -10,32 +13,50 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
-
-# next.js
+# Next.js, Turbopack & production build outputs
 /.next/
 /out/
+/build/
+/dist/
+/.turbo/
 
-# production
-/build
+# Testing & code coverage
+/coverage/
 
-# misc
-.DS_Store
-*.pem
+# Vercel deployment metadata
+/.vercel/
 
-# debug
+# Environment variables & secrets (keep .env.example if added later)
+.env
+.env.*
+!.env.example
+
+# TypeScript, ESLint & build caches
+*.tsbuildinfo
+next-env.d.ts
+.eslintcache
+
+# Logs & crash reports
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+*.log
 
-# env files (can opt-in for committing if needed)
-.env*
+# Operating System metadata (Windows / macOS / Linux)
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
 
-# vercel
-.vercel
+# Editor & IDE directories
+/.idea/
+*.swp
+*.swo
+/.vscode/*
+!.vscode/extensions.json
 
-# typescript
-*.tsbuildinfo
-next-env.d.ts
+# Certificates & temporary files
+*.pem
+*.tmp
+*.bak

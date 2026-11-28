@@ -1,0 +1,683 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { Ruler, Minus, Plus } from "lucide-react";
+import { SectionAnchorId } from "@/components/SectionEditor";
+import {
+  formatChapterLabel,
+  formatSubSectionPrefix,
+  parseInlineRuns,
+  toRoman,
+} from "@/lib/presets";
+import { ContentBlock, PaperDocument } from "@/types/paper";
+
+interface PaperPreviewProps {
+  paper: PaperDocument;
+  activeAnchor: SectionAnchorId;
+}
+
+function FormattedInline({ text }: { text: string }) {
+  const runs = parseInlineRuns(text);
+  return (
+    <>
+      {runs.map((r, i) => {
+        if (r.bold && r.italic) {
+          return (
+            <strong key={i}>
+              <em>{r.text}</em>
+            </strong>
+          );
+        }
+        if (r.bold) return <strong key={i}>{r.text}</strong>;
+        if (r.italic) return <em key={i}>{r.text}</em>;
+        return <React.Fragment key={i}>{r.text}</React.Fragment>;
+      })}
+    </>
+  );
+}
+
+function RenderBlocks({
+  blocks,
+  paper,
+}: {
+  blocks: ContentBlock[];
+  paper: PaperDocument;
+}) {
+  const { formatConfig } = paper;
+  return (
+    <div
+      style={{
+        lineHeight: formatConfig.lineSpacing,
+        fontSize: `${formatConfig.fontSizePt}pt`,
+      }}
+      className="space-y-2.5"
+    >
+      {blocks.map((block) => {
+        if (block.type === "paragraph") {
+          if (!block.text.trim()) return null;
+          return (
+            <p
+              key={block.id}
+              style={{
+                textAlign: block.align || "justify",
+                textIndent:
+                  block.indent !== false &&
+                  (block.align || "justify") === "justify"
+                    ? `${formatConfig.firstLineIndentCm}cm`
+                    : "0",
+              }}
+            >
+              <FormattedInline text={block.text} />
+            </p>
+          );
+        }
+        if (block.type === "list") {
+          const Tag = block.ordered ? "ol" : "ul";
+          return (
+            <Tag
+              key={block.id}
+              className={`space-y-1 pl-6 ${
+                block.ordered ? "list-decimal" : "list-disc"
+              }`}
+              style={{ textAlign: "justify" }}
+            >
+              {block.items.filter(Boolean).map((item, idx) => (
+                <li key={idx}>
+                  <FormattedInline text={item} />
+                </li>
+              ))}
+            </Tag>
+          );
+        }
+        if (block.type === "table") {
+          return (
+            <div key={block.id} className="my-3">
+              <table className="w-full border-collapse border border-black text-left">
+                {block.headers.length > 0 && (
+                  <thead>
+                    <tr>
+                      {block.headers.map((h, i) => (
+                        <th
+                          key={i}
+                          className="border border-black px-2 py-1 text-center font-bold"
+                        >
+                          <FormattedInline text={h} />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                )}
+                <tbody>
+                  {block.rows.map((r, rIdx) => (
+                    <tr key={rIdx}>
+                      {block.headers.map((_, cIdx) => (
+                        <td key={cIdx} className="border border-black px-2 py-1">
+                          <FormattedInline text={r[cIdx] || ""} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {block.caption && (
+                <div className="mt-1 text-center text-[11pt] italic">
+                  {block.caption}
+                </div>
+              )}
+            </div>
+          );
+        }
+        if (block.type === "image") {
+          return (
+            <div key={block.id} className="my-3 text-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={block.dataUrl}
+                alt={block.caption || ""}
+                style={{ width: `${block.widthCm || 10}cm` }}
+                className="mx-auto object-contain"
+              />
+              {block.caption && (
+                <div className="mt-1 text-[11pt] italic">{block.caption}</div>
+              )}
+            </div>
+          );
+        }
+        return null;
+      })}
+    </div>
+  );
+}
+
+interface A4SheetProps {
+  paper: PaperDocument;
+  anchorId: SectionAnchorId;
+  isActive: boolean;
+  showGuides: boolean;
+  sheetMeta: string;
+  pageNumberTopRight?: string;
+  pageNumberBottomCenter?: string;
+  children: React.ReactNode;
+}
+
+function A4Sheet({
+  paper,
+  anchorId,
+  isActive,
+  showGuides,
+  sheetMeta,
+  pageNumberTopRight,
+  pageNumberBottomCenter,
+  children,
+}: A4SheetProps) {
+  const { marginsCm, fontSizePt } = paper.formatConfig;
+  return (
+    <div
+      data-preview-anchor={anchorId}
+      className="mx-auto w-[21cm] scroll-mt-8"
+    >
+      {/* Technical Sheet Header */}
+      <div className="mb-1.5 flex items-center justify-between font-mono text-[11px] text-zinc-500 select-none">
+        <span>{sheetMeta}</span>
+        {isActive && (
+          <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[9px] font-medium text-white">
+            BAGIAN AKTIF
+          </span>
+        )}
+      </div>
+
+      {/* Physical A4 Sheet */}
+      <div
+        className={`relative min-h-[29.7cm] w-[21cm] bg-white text-black transition-shadow paper-serif ${
+          isActive
+            ? "shadow-[0_4px_20px_rgba(0,0,0,0.12)] ring-1 ring-zinc-400"
+            : "shadow-[0_2px_10px_rgba(0,0,0,0.07)] ring-1 ring-zinc-300/80"
+        }`}
+      >
+        {/* Optional Blueprint Margin Rulers */}
+        {showGuides && (
+          <div
+            style={{
+              top: `${marginsCm.top}cm`,
+              left: `${marginsCm.left}cm`,
+              right: `${marginsCm.right}cm`,
+              bottom: `${marginsCm.bottom}cm`,
+            }}
+            className="pointer-events-none absolute border border-dashed border-sky-500/45"
+          >
+            <span className="absolute -top-4 left-0 font-mono text-[9px] text-sky-600/80">
+              {marginsCm.left}·{marginsCm.top}·{marginsCm.right}·{marginsCm.bottom} cm
+            </span>
+          </div>
+        )}
+
+        {/* Top-Right Page Number */}
+        {pageNumberTopRight && (
+          <div
+            style={{
+              top: `${Math.max(1.2, marginsCm.top - 1.2)}cm`,
+              right: `${marginsCm.right}cm`,
+              fontSize: `${fontSizePt}pt`,
+            }}
+            className="absolute"
+          >
+            {pageNumberTopRight}
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <div
+          style={{
+            paddingTop: `${marginsCm.top}cm`,
+            paddingLeft: `${marginsCm.left}cm`,
+            paddingRight: `${marginsCm.right}cm`,
+            paddingBottom: `${marginsCm.bottom}cm`,
+            minHeight: "29.7cm",
+          }}
+          className="flex flex-col"
+        >
+          {children}
+        </div>
+
+        {/* Bottom-Center Page Number */}
+        {pageNumberBottomCenter && (
+          <div
+            style={{
+              bottom: `${Math.max(1.2, marginsCm.bottom - 1.2)}cm`,
+              fontSize: `${fontSizePt}pt`,
+            }}
+            className="absolute inset-x-0 text-center"
+          >
+            {pageNumberBottomCenter}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(0.76);
+  const [showGuides, setShowGuides] = useState(false);
+
+  // Sync scroll when activeAnchor changes from editor
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const targetEl = container.querySelector(
+      `[data-preview-anchor="${activeAnchor}"]`
+    );
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [activeAnchor]);
+
+  const { cover, formatConfig, frontMatter, chapters, bibliography } = paper;
+  const validAuthors = cover.authors.filter(
+    (a) => a.name.trim() || a.nim.trim()
+  );
+
+  let romanCounter = 1;
+  const kpRoman = frontMatter.includeKataPengantar
+    ? toRoman(romanCounter++, true)
+    : null;
+  const diRoman = frontMatter.includeDaftarIsi
+    ? toRoman(romanCounter++, true)
+    : null;
+
+  const sortedBib = [...bibliography.items].filter((i) => i.text.trim());
+  if (bibliography.autoSortAlphabetical) {
+    sortedBib.sort((a, b) =>
+      a.text.replace(/^\*+/, "").localeCompare(b.text.replace(/^\*+/, ""), "id")
+    );
+  }
+
+  const totalSheets =
+    1 +
+    (frontMatter.includeKataPengantar ? 1 : 0) +
+    (frontMatter.includeDaftarIsi ? 1 : 0) +
+    chapters.length +
+    (bibliography.includeDaftarPustaka && sortedBib.length > 0 ? 1 : 0);
+
+  return (
+    <div className="flex h-full flex-col bg-[#E8E8E5]">
+      {/* Precision Print Workbench Bar */}
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-300/80 bg-zinc-100 px-4 font-mono text-[11px] text-zinc-600">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-zinc-800">PRATINJAU CETAK</span>
+          <span className="text-zinc-300">·</span>
+          <span>A4 (210×297 mm)</span>
+          <span className="text-zinc-300">·</span>
+          <span>{totalSheets} LEMBAR</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGuides((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] transition ${
+              showGuides
+                ? "border-zinc-900 bg-zinc-900 text-white"
+                : "border-zinc-300 bg-white text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <Ruler className="h-3 w-3" />
+            Margin
+          </button>
+
+          <div className="flex items-center rounded border border-zinc-300 bg-white">
+            <button
+              type="button"
+              onClick={() =>
+                setScale((s) => Math.max(0.5, Number((s - 0.08).toFixed(2))))
+              }
+              className="px-1.5 py-0.5 text-zinc-500 hover:text-zinc-900"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span className="w-10 text-center text-[10px] font-medium text-zinc-800">
+              {Math.round(scale * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setScale((s) => Math.min(1.05, Number((s + 0.08).toFixed(2))))
+              }
+              className="px-1.5 py-0.5 text-zinc-500 hover:text-zinc-900"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Paginated Canvas */}
+      <div ref={scrollContainerRef} className="flex-1 overflow-auto p-6">
+        <div
+          style={{ zoom: scale }}
+          className="space-y-10 pb-16"
+        >
+          {/* SHEET 1: COVER */}
+          <A4Sheet
+            paper={paper}
+            anchorId="cover"
+            isActive={activeAnchor === "cover"}
+            showGuides={showGuides}
+            sheetMeta="01 / SAMPUL — TANPA NOMOR HALAMAN"
+          >
+            <div
+              style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+              className="flex flex-1 flex-col items-center justify-between text-center"
+            >
+              <div className="space-y-4 pt-2">
+                {cover.paperTypeLabel.trim() && (
+                  <div className="text-[14pt] font-bold uppercase tracking-wide">
+                    {cover.paperTypeLabel}
+                  </div>
+                )}
+                <div className="text-[14pt] font-bold uppercase leading-snug">
+                  {cover.title || "JUDUL MAKALAH"}
+                </div>
+                {cover.subtitle.trim() && (
+                  <div className="pt-1 leading-relaxed">
+                    <FormattedInline text={cover.subtitle} />
+                  </div>
+                )}
+              </div>
+
+              {cover.logoDataUrl ? (
+                <div className="my-6">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={cover.logoDataUrl}
+                    alt="Logo"
+                    className="mx-auto h-36 w-36 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="my-10 h-24 w-24" />
+              )}
+
+              <div className="w-full space-y-5">
+                {(cover.courseName.trim() || cover.lecturerName.trim()) && (
+                  <div className="space-y-1">
+                    {cover.courseName.trim() && (
+                      <div>Mata Kuliah: {cover.courseName}</div>
+                    )}
+                    {cover.lecturerName.trim() && (
+                      <div>Dosen Pengampu: {cover.lecturerName}</div>
+                    )}
+                  </div>
+                )}
+
+                {validAuthors.length > 0 && (
+                  <div>
+                    <div className="mb-2 font-bold">Disusun Oleh:</div>
+                    <div className="mx-auto max-w-xs space-y-1">
+                      {validAuthors.map((a) => (
+                        <div key={a.id} className="flex justify-between gap-4">
+                          <span>{a.name || "-"}</span>
+                          <span>{a.nim ? `(${a.nim})` : ""}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1 pt-8 font-bold uppercase">
+                {cover.programStudy && <div>{cover.programStudy}</div>}
+                {cover.faculty && <div>{cover.faculty}</div>}
+                {cover.university && <div>{cover.university}</div>}
+                {cover.city && <div>{cover.city}</div>}
+                {cover.year && <div>{cover.year}</div>}
+              </div>
+            </div>
+          </A4Sheet>
+
+          {/* SHEET 2: KATA PENGANTAR */}
+          {frontMatter.includeKataPengantar && (
+            <A4Sheet
+              paper={paper}
+              anchorId="kata-pengantar"
+              isActive={activeAnchor === "kata-pengantar"}
+              showGuides={showGuides}
+              sheetMeta={`KATA PENGANTAR — HALAMAN ROMAWI (${kpRoman})`}
+              pageNumberBottomCenter={kpRoman || "i"}
+            >
+              <div className="mb-6 text-center text-[13pt] font-bold uppercase">
+                {frontMatter.kataPengantarTitle || "KATA PENGANTAR"}
+              </div>
+              <RenderBlocks
+                blocks={frontMatter.kataPengantarBlocks}
+                paper={paper}
+              />
+              {(frontMatter.signatureCityDate || frontMatter.signatureLabel) && (
+                <div
+                  style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+                  className="mt-10 ml-auto text-right"
+                >
+                  <div>{frontMatter.signatureCityDate}</div>
+                  <div className="mt-12 font-medium">
+                    {frontMatter.signatureLabel || "Penulis"}
+                  </div>
+                </div>
+              )}
+            </A4Sheet>
+          )}
+
+          {/* SHEET 3: DAFTAR ISI */}
+          {frontMatter.includeDaftarIsi && (
+            <A4Sheet
+              paper={paper}
+              anchorId="daftar-isi"
+              isActive={activeAnchor === "daftar-isi"}
+              showGuides={showGuides}
+              sheetMeta={`DAFTAR ISI — HALAMAN ROMAWI (${diRoman})`}
+              pageNumberBottomCenter={diRoman || "i"}
+            >
+              <div className="mb-6 text-center text-[13pt] font-bold uppercase">
+                DAFTAR ISI
+              </div>
+              <div
+                style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+                className="space-y-2"
+              >
+                {frontMatter.includeKataPengantar && (
+                  <div className="flex items-baseline justify-between font-bold">
+                    <span>KATA PENGANTAR</span>
+                    <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
+                    <span>{kpRoman}</span>
+                  </div>
+                )}
+                <div className="flex items-baseline justify-between font-bold">
+                  <span>DAFTAR ISI</span>
+                  <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
+                  <span>{diRoman}</span>
+                </div>
+
+                {chapters.map((ch, chIdx) => {
+                  const babLabel = formatChapterLabel(
+                    chIdx,
+                    formatConfig.chapterNumberType
+                  );
+                  const estPage = chIdx + 1;
+                  return (
+                    <div key={ch.id} className="space-y-1.5 pt-1">
+                      <div className="flex items-baseline justify-between font-bold">
+                        <span>
+                          {babLabel} {ch.title.toUpperCase()}
+                        </span>
+                        <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
+                        <span>{estPage}</span>
+                      </div>
+                      {ch.sections.map((sec, secIdx) => {
+                        const prefix = formatSubSectionPrefix(
+                          formatConfig.numberingStyle,
+                          chIdx,
+                          secIdx
+                        );
+                        return (
+                          <div key={sec.id} className="space-y-1 pl-5">
+                            <div className="flex items-baseline justify-between">
+                              <span>
+                                {prefix} {sec.title || "Sub-Bab"}
+                              </span>
+                              <span className="mx-2 flex-1 border-b border-dotted border-zinc-300" />
+                              <span>{estPage}</span>
+                            </div>
+                            {sec.children.map((sub, subIdx) => {
+                              const subPrefix = formatSubSectionPrefix(
+                                formatConfig.numberingStyle,
+                                chIdx,
+                                secIdx,
+                                subIdx
+                              );
+                              return (
+                                <div
+                                  key={sub.id}
+                                  className="flex items-baseline justify-between pl-5"
+                                >
+                                  <span>
+                                    {subPrefix} {sub.title}
+                                  </span>
+                                  <span className="mx-2 flex-1 border-b border-dotted border-zinc-300" />
+                                  <span>{estPage}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+
+                {bibliography.includeDaftarPustaka && sortedBib.length > 0 && (
+                  <div className="flex items-baseline justify-between pt-1 font-bold">
+                    <span>DAFTAR PUSTAKA</span>
+                    <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
+                    <span>{chapters.length + 1}</span>
+                  </div>
+                )}
+              </div>
+            </A4Sheet>
+          )}
+
+          {/* CHAPTER SHEETS */}
+          {chapters.map((ch, chIdx) => {
+            const babLabel = formatChapterLabel(
+              chIdx,
+              formatConfig.chapterNumberType
+            );
+            const anchor: SectionAnchorId = `chapter-${ch.id}`;
+            const pageNum = String(chIdx + 1);
+            return (
+              <A4Sheet
+                key={ch.id}
+                paper={paper}
+                anchorId={anchor}
+                isActive={activeAnchor === anchor}
+                showGuides={showGuides}
+                sheetMeta={`${babLabel} — HALAMAN ARAB (${pageNum})`}
+                pageNumberBottomCenter={pageNum}
+              >
+                <div className="mb-6 text-center text-[13pt] font-bold uppercase leading-snug">
+                  <div>{babLabel}</div>
+                  <div>{ch.title || "JUDUL BAB"}</div>
+                </div>
+
+                {ch.blocks.length > 0 && (
+                  <div className="mb-4">
+                    <RenderBlocks blocks={ch.blocks} paper={paper} />
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  {ch.sections.map((sec, secIdx) => {
+                    const prefix = formatSubSectionPrefix(
+                      formatConfig.numberingStyle,
+                      chIdx,
+                      secIdx
+                    );
+                    return (
+                      <div key={sec.id} className="space-y-2">
+                        <div
+                          style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+                          className="font-bold"
+                        >
+                          {prefix} {sec.title || "..."}
+                        </div>
+                        <RenderBlocks blocks={sec.blocks} paper={paper} />
+
+                        {sec.children.map((sub, subIdx) => {
+                          const subPrefix = formatSubSectionPrefix(
+                            formatConfig.numberingStyle,
+                            chIdx,
+                            secIdx,
+                            subIdx
+                          );
+                          return (
+                            <div key={sub.id} className="space-y-1.5 pt-1">
+                              <div
+                                style={{
+                                  fontSize: `${formatConfig.fontSizePt}pt`,
+                                }}
+                                className="font-bold"
+                              >
+                                {subPrefix} {sub.title}
+                              </div>
+                              <RenderBlocks
+                                blocks={sub.blocks}
+                                paper={paper}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </A4Sheet>
+            );
+          })}
+
+          {/* BIBLIOGRAPHY SHEET */}
+          {bibliography.includeDaftarPustaka && sortedBib.length > 0 && (
+            <A4Sheet
+              paper={paper}
+              anchorId="daftar-pustaka"
+              isActive={activeAnchor === "daftar-pustaka"}
+              showGuides={showGuides}
+              sheetMeta={`DAFTAR PUSTAKA — HALAMAN ARAB (${chapters.length + 1})`}
+              pageNumberBottomCenter={String(chapters.length + 1)}
+            >
+              <div className="mb-6 text-center text-[13pt] font-bold uppercase">
+                {bibliography.title || "DAFTAR PUSTAKA"}
+              </div>
+              <div
+                style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+                className="space-y-3"
+              >
+                {sortedBib.map((entry) => (
+                  <p
+                    key={entry.id}
+                    style={{
+                      paddingLeft: "1.27cm",
+                      textIndent: "-1.27cm",
+                      textAlign: "justify",
+                      lineHeight: 1.25,
+                    }}
+                  >
+                    <FormattedInline text={entry.text} />
+                  </p>
+                ))}
+              </div>
+            </A4Sheet>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
