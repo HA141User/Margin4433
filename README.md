@@ -122,18 +122,6 @@ npm run lint        # Memeriksa standar kode dengan ESLint
 npm run build       # Membuat build produksi Next.js
 ```
 
----
-
-## Deployment ke Vercel
-
-Proyek ini dirancang agar kompatibel penuh dengan **Vercel** tanpa memerlukan konfigurasi *environment variable* maupun *serverless binary*:
-
-1. Unggah (*push*) repositori ini ke akun GitHub Anda.
-2. Buka [Vercel Dashboard](https://vercel.com/new) dan pilih **Import Git Repository**.
-3. Pastikan *Framework Preset* terdeteksi sebagai **Next.js**, lalu klik **Deploy**.
-
----
-
 ## Kontribusi
 
 Kontribusi berupa perbaikan *edge-case* parser naskah, penambahan preset pedoman kampus baru, maupun peningkatan aksesibilitas sangat terbuka. Silakan baca panduan lengkapnya di [CONTRIBUTING.md](./CONTRIBUTING.md).
