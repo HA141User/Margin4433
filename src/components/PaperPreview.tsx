@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Ruler, Minus, Plus } from "lucide-react";
 import { SectionAnchorId } from "@/components/SectionEditor";
 import {
+  NestedListNode,
+  buildNestedListTree,
   formatChapterLabel,
   formatSubSectionPrefix,
   parseInlineRuns,
@@ -33,6 +35,52 @@ function FormattedInline({ text }: { text: string }) {
         return <React.Fragment key={i}>{r.text}</React.Fragment>;
       })}
     </>
+  );
+}
+
+function RenderNestedList({
+  nodes,
+  ordered,
+  depth,
+}: {
+  nodes: NestedListNode[];
+  ordered: boolean;
+  depth: number;
+}) {
+  if (nodes.length === 0) return null;
+  const Tag = ordered ? "ol" : "ul";
+  const styleClass = ordered
+    ? depth === 0
+      ? "list-decimal"
+      : depth === 1
+        ? "list-[lower-alpha]"
+        : "list-[lower-roman]"
+    : depth === 0
+      ? "list-disc"
+      : depth === 1
+        ? "list-[circle]"
+        : "list-[square]";
+
+  return (
+    <Tag
+      className={`space-y-1 pl-6 ${styleClass}`}
+      style={{ textAlign: "justify" }}
+    >
+      {nodes.map((node, idx) => (
+        <li key={idx}>
+          <FormattedInline text={node.text} />
+          {node.children.length > 0 && (
+            <div className="mt-1">
+              <RenderNestedList
+                nodes={node.children}
+                ordered={ordered}
+                depth={depth + 1}
+              />
+            </div>
+          )}
+        </li>
+      ))}
+    </Tag>
   );
 }
 
@@ -72,36 +120,37 @@ function RenderBlocks({
           );
         }
         if (block.type === "list") {
-          const Tag = block.ordered ? "ol" : "ul";
+          const tree = buildNestedListTree(block.items, block.levels);
+          if (tree.length === 0) return null;
           return (
-            <Tag
+            <RenderNestedList
               key={block.id}
-              className={`space-y-1 pl-6 ${
-                block.ordered ? "list-decimal" : "list-disc"
-              }`}
-              style={{ textAlign: "justify" }}
-            >
-              {block.items.filter(Boolean).map((item, idx) => (
-                <li key={idx}>
-                  <FormattedInline text={item} />
-                </li>
-              ))}
-            </Tag>
+              nodes={tree}
+              ordered={block.ordered}
+              depth={0}
+            />
           );
         }
         if (block.type === "table") {
+          const showHeader =
+            block.hasHeader !== false && block.headers.length > 0;
+          const colCount = Math.max(
+            showHeader ? block.headers.length : 0,
+            ...block.rows.map((r) => r.length),
+            1
+          );
           return (
             <div key={block.id} className="my-3">
               <table className="w-full border-collapse border border-black text-left">
-                {block.headers.length > 0 && (
+                {showHeader && (
                   <thead>
                     <tr>
-                      {block.headers.map((h, i) => (
+                      {Array.from({ length: colCount }, (_, i) => (
                         <th
                           key={i}
                           className="border border-black px-2 py-1 text-center font-bold"
                         >
-                          <FormattedInline text={h} />
+                          <FormattedInline text={block.headers[i] || ""} />
                         </th>
                       ))}
                     </tr>
@@ -110,7 +159,7 @@ function RenderBlocks({
                 <tbody>
                   {block.rows.map((r, rIdx) => (
                     <tr key={rIdx}>
-                      {block.headers.map((_, cIdx) => (
+                      {Array.from({ length: colCount }, (_, cIdx) => (
                         <td key={cIdx} className="border border-black px-2 py-1">
                           <FormattedInline text={r[cIdx] || ""} />
                         </td>
@@ -155,7 +204,7 @@ interface A4SheetProps {
   isActive: boolean;
   showGuides: boolean;
   sheetMeta: string;
-  pageNumberTopRight?: string;
+  pageNumberTopRightHint?: string;
   pageNumberBottomCenter?: string;
   children: React.ReactNode;
 }
@@ -166,7 +215,7 @@ function A4Sheet({
   isActive,
   showGuides,
   sheetMeta,
-  pageNumberTopRight,
+  pageNumberTopRightHint,
   pageNumberBottomCenter,
   children,
 }: A4SheetProps) {
@@ -176,7 +225,6 @@ function A4Sheet({
       data-preview-anchor={anchorId}
       className="mx-auto w-[21cm] scroll-mt-8"
     >
-      {/* Technical Sheet Header */}
       <div className="mb-1.5 flex items-center justify-between font-mono text-[11px] text-zinc-500 select-none">
         <span>{sheetMeta}</span>
         {isActive && (
@@ -186,7 +234,6 @@ function A4Sheet({
         )}
       </div>
 
-      {/* Physical A4 Sheet */}
       <div
         className={`relative min-h-[29.7cm] w-[21cm] bg-white text-black transition-shadow paper-serif ${
           isActive
@@ -194,7 +241,6 @@ function A4Sheet({
             : "shadow-[0_2px_10px_rgba(0,0,0,0.07)] ring-1 ring-zinc-300/80"
         }`}
       >
-        {/* Optional Blueprint Margin Rulers */}
         {showGuides && (
           <div
             style={{
@@ -206,26 +252,25 @@ function A4Sheet({
             className="pointer-events-none absolute border border-dashed border-sky-500/45"
           >
             <span className="absolute -top-4 left-0 font-mono text-[9px] text-sky-600/80">
-              {marginsCm.left}·{marginsCm.top}·{marginsCm.right}·{marginsCm.bottom} cm
+              {marginsCm.left}·{marginsCm.top}·{marginsCm.right}·
+              {marginsCm.bottom} cm
             </span>
           </div>
         )}
 
-        {/* Top-Right Page Number */}
-        {pageNumberTopRight && (
+        {pageNumberTopRightHint && (
           <div
             style={{
               top: `${Math.max(1.2, marginsCm.top - 1.2)}cm`,
               right: `${marginsCm.right}cm`,
-              fontSize: `${fontSizePt}pt`,
             }}
-            className="absolute"
+            className="absolute font-sans text-[9px] text-zinc-400 select-none"
+            title="Halaman lanjutan bab ini akan bernomor di kanan atas saat diekspor"
           >
-            {pageNumberTopRight}
+            {pageNumberTopRightHint}
           </div>
         )}
 
-        {/* Main Content Area */}
         <div
           style={{
             paddingTop: `${marginsCm.top}cm`,
@@ -239,7 +284,6 @@ function A4Sheet({
           {children}
         </div>
 
-        {/* Bottom-Center Page Number */}
         {pageNumberBottomCenter && (
           <div
             style={{
@@ -261,7 +305,6 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
   const [scale, setScale] = useState(0.76);
   const [showGuides, setShowGuides] = useState(false);
 
-  // Sync scroll when activeAnchor changes from editor
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -289,32 +332,37 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
   const sortedBib = [...bibliography.items].filter((i) => i.text.trim());
   if (bibliography.autoSortAlphabetical) {
     sortedBib.sort((a, b) =>
-      a.text.replace(/^\*+/, "").localeCompare(b.text.replace(/^\*+/, ""), "id")
+      a.text
+        .replace(/^\*+/, "")
+        .localeCompare(b.text.replace(/^\*+/, ""), "id")
     );
   }
 
-  const totalSheets =
+  const totalSections =
     1 +
     (frontMatter.includeKataPengantar ? 1 : 0) +
     (frontMatter.includeDaftarIsi ? 1 : 0) +
     chapters.length +
-    (bibliography.includeDaftarPustaka && sortedBib.length > 0 ? 1 : 0);
+    (bibliography.includeDaftarPustaka ? 1 : 0);
 
   return (
     <div className="flex h-full flex-col bg-[#E8E8E5]">
       {/* Precision Print Workbench Bar */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-300/80 bg-zinc-100 px-4 font-mono text-[11px] text-zinc-600">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-zinc-800">PRATINJAU CETAK</span>
+        <div className="flex items-center gap-2 truncate">
+          <span className="font-semibold text-zinc-800">PRATINJAU A4</span>
           <span className="text-zinc-300">·</span>
-          <span>A4 (210×297 mm)</span>
-          <span className="text-zinc-300">·</span>
-          <span>{totalSheets} LEMBAR</span>
+          <span>{totalSections} BAGIAN</span>
+          <span className="hidden text-zinc-300 xl:inline">·</span>
+          <span className="hidden truncate text-[10px] text-zinc-500 xl:inline">
+            Paginasi cetak dihitung presisi saat ekspor
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-label="Tampilkan garis bantu margin"
             onClick={() => setShowGuides((v) => !v)}
             className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] transition ${
               showGuides
@@ -329,6 +377,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
           <div className="flex items-center rounded border border-zinc-300 bg-white">
             <button
               type="button"
+              aria-label="Perkecil tampilan kertas"
               onClick={() =>
                 setScale((s) => Math.max(0.5, Number((s - 0.08).toFixed(2))))
               }
@@ -341,6 +390,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
             </span>
             <button
               type="button"
+              aria-label="Perbesar tampilan kertas"
               onClick={() =>
                 setScale((s) => Math.min(1.05, Number((s + 0.08).toFixed(2))))
               }
@@ -352,19 +402,16 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
         </div>
       </div>
 
-      {/* Paginated Canvas */}
+      {/* Canvas */}
       <div ref={scrollContainerRef} className="flex-1 overflow-auto p-6">
-        <div
-          style={{ zoom: scale }}
-          className="space-y-10 pb-16"
-        >
+        <div style={{ zoom: scale }} className="space-y-10 pb-16">
           {/* SHEET 1: COVER */}
           <A4Sheet
             paper={paper}
             anchorId="cover"
             isActive={activeAnchor === "cover"}
             showGuides={showGuides}
-            sheetMeta="01 / SAMPUL — TANPA NOMOR HALAMAN"
+            sheetMeta="BAGIAN 1 / SAMPUL — TANPA NOMOR HALAMAN"
           >
             <div
               style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
@@ -472,7 +519,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               anchorId="kata-pengantar"
               isActive={activeAnchor === "kata-pengantar"}
               showGuides={showGuides}
-              sheetMeta={`KATA PENGANTAR — HALAMAN ROMAWI (${kpRoman})`}
+              sheetMeta={`KATA PENGANTAR — AWAL ROMAWI (${kpRoman})`}
               pageNumberBottomCenter={kpRoman || "i"}
             >
               <div className="mb-6 text-center text-[13pt] font-bold uppercase">
@@ -503,7 +550,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               anchorId="daftar-isi"
               isActive={activeAnchor === "daftar-isi"}
               showGuides={showGuides}
-              sheetMeta={`DAFTAR ISI — HALAMAN ROMAWI (${diRoman})`}
+              sheetMeta={`DAFTAR ISI — ROMAWI (${diRoman}) · NOMOR FINAL DIHITUNG SAAT EKSPOR`}
               pageNumberBottomCenter={diRoman || "i"}
             >
               <div className="mb-6 text-center text-[13pt] font-bold uppercase">
@@ -531,7 +578,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                     chIdx,
                     formatConfig.chapterNumberType
                   );
-                  const estPage = chIdx + 1;
+                  const estPage = `~${chIdx + 1}`;
                   return (
                     <div key={ch.id} className="space-y-1.5 pt-1">
                       <div className="flex items-baseline justify-between font-bold">
@@ -539,7 +586,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                           {babLabel} {ch.title.toUpperCase()}
                         </span>
                         <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
-                        <span>{estPage}</span>
+                        <span className="text-zinc-500">{estPage}</span>
                       </div>
                       {ch.sections.map((sec, secIdx) => {
                         const prefix = formatSubSectionPrefix(
@@ -554,7 +601,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                                 {prefix} {sec.title || "Sub-Bab"}
                               </span>
                               <span className="mx-2 flex-1 border-b border-dotted border-zinc-300" />
-                              <span>{estPage}</span>
+                              <span className="text-zinc-400">{estPage}</span>
                             </div>
                             {sec.children.map((sub, subIdx) => {
                               const subPrefix = formatSubSectionPrefix(
@@ -572,7 +619,9 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                                     {subPrefix} {sub.title}
                                   </span>
                                   <span className="mx-2 flex-1 border-b border-dotted border-zinc-300" />
-                                  <span>{estPage}</span>
+                                  <span className="text-zinc-400">
+                                    {estPage}
+                                  </span>
                                 </div>
                               );
                             })}
@@ -583,11 +632,11 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                   );
                 })}
 
-                {bibliography.includeDaftarPustaka && sortedBib.length > 0 && (
+                {bibliography.includeDaftarPustaka && (
                   <div className="flex items-baseline justify-between pt-1 font-bold">
                     <span>DAFTAR PUSTAKA</span>
                     <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
-                    <span>{chapters.length + 1}</span>
+                    <span className="text-zinc-500">~{chapters.length + 1}</span>
                   </div>
                 )}
               </div>
@@ -601,7 +650,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               formatConfig.chapterNumberType
             );
             const anchor: SectionAnchorId = `chapter-${ch.id}`;
-            const pageNum = String(chIdx + 1);
+            const estStartPage = String(chIdx + 1);
             return (
               <A4Sheet
                 key={ch.id}
@@ -609,8 +658,17 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                 anchorId={anchor}
                 isActive={activeAnchor === anchor}
                 showGuides={showGuides}
-                sheetMeta={`${babLabel} — HALAMAN ARAB (${pageNum})`}
-                pageNumberBottomCenter={pageNum}
+                sheetMeta={`${babLabel} — AWAL BAB DI TENGAH BAWAH${
+                  formatConfig.pageNumberMode === "academic-standard"
+                    ? " · LANJUTAN DI KANAN ATAS"
+                    : ""
+                }`}
+                pageNumberTopRightHint={
+                  formatConfig.pageNumberMode === "academic-standard"
+                    ? "[Lanjutan: Kanan Atas]"
+                    : undefined
+                }
+                pageNumberBottomCenter={estStartPage}
               >
                 <div className="mb-6 text-center text-[13pt] font-bold uppercase leading-snug">
                   <div>{babLabel}</div>
@@ -673,36 +731,42 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
           })}
 
           {/* BIBLIOGRAPHY SHEET */}
-          {bibliography.includeDaftarPustaka && sortedBib.length > 0 && (
+          {bibliography.includeDaftarPustaka && (
             <A4Sheet
               paper={paper}
               anchorId="daftar-pustaka"
               isActive={activeAnchor === "daftar-pustaka"}
               showGuides={showGuides}
-              sheetMeta={`DAFTAR PUSTAKA — HALAMAN ARAB (${chapters.length + 1})`}
+              sheetMeta="DAFTAR PUSTAKA"
               pageNumberBottomCenter={String(chapters.length + 1)}
             >
               <div className="mb-6 text-center text-[13pt] font-bold uppercase">
                 {bibliography.title || "DAFTAR PUSTAKA"}
               </div>
-              <div
-                style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
-                className="space-y-3"
-              >
-                {sortedBib.map((entry) => (
-                  <p
-                    key={entry.id}
-                    style={{
-                      paddingLeft: "1.27cm",
-                      textIndent: "-1.27cm",
-                      textAlign: "justify",
-                      lineHeight: 1.25,
-                    }}
-                  >
-                    <FormattedInline text={entry.text} />
-                  </p>
-                ))}
-              </div>
+              {sortedBib.length > 0 ? (
+                <div
+                  style={{ fontSize: `${formatConfig.fontSizePt}pt` }}
+                  className="space-y-3"
+                >
+                  {sortedBib.map((entry) => (
+                    <p
+                      key={entry.id}
+                      style={{
+                        paddingLeft: "1.27cm",
+                        textIndent: "-1.27cm",
+                        textAlign: "justify",
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      <FormattedInline text={entry.text} />
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center text-zinc-300">
+                  Belum ada referensi yang ditambahkan
+                </div>
+              )}
             </A4Sheet>
           )}
         </div>

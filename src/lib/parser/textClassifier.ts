@@ -1,4 +1,4 @@
-import { DEFAULT_FORMAT_CONFIG, createId } from "@/lib/presets";
+import { DEFAULT_FORMAT_CONFIG, createId, normalizeListLevels } from "@/lib/presets";
 import {
   AuthorInfo,
   ChapterNode,
@@ -21,8 +21,10 @@ export interface RawInputBlock {
   text?: string;
   ordered?: boolean;
   items?: string[];
+  levels?: number[];
   headers?: string[];
   rows?: string[][];
+  hasHeader?: boolean;
   dataUrl?: string;
   caption?: string;
 }
@@ -35,8 +37,16 @@ function cleanLine(str: string): string {
     .trim();
 }
 
+function countLeadingIndentLevel(rawLine: string): number {
+  const match = /^([ \t]+)/.exec(rawLine);
+  if (!match) return 0;
+  const spaces = match[1].replace(/\t/g, "  ").length;
+  if (spaces >= 4) return 2;
+  if (spaces >= 2) return 1;
+  return 0;
+}
+
 function stripTrailingDotsAndPageNum(line: string): boolean {
-  // Matches manual TOC lines like "BAB I PENDAHULUAN .......... 1" or "A. Latar Belakang ... 3"
   return /\.{4,}\s*([ivxlcdm]+|\d+)\s*$/i.test(line);
 }
 
@@ -49,7 +59,8 @@ export function rawTextToInputBlocks(rawText: string): RawInputBlock[] {
 
   let i = 0;
   while (i < rawLines.length) {
-    const line = cleanLine(rawLines[i]);
+    const rawLine = rawLines[i];
+    const line = cleanLine(rawLine);
     if (!line) {
       i++;
       continue;
@@ -68,38 +79,58 @@ export function rawTextToInputBlocks(rawText: string): RawInputBlock[] {
       continue;
     }
 
-    // Unordered bullet list (-, *, •, ▪)
+    // Unordered bullet list (-, *, •, ▪, ◦) with optional indent levels
     const ulMatch = /^(?:[-*•▪◦])\s+(.+)$/.exec(line);
     if (ulMatch) {
       const items: string[] = [cleanLine(ulMatch[1])];
+      const levels: number[] = [0];
       i++;
       while (i < rawLines.length) {
-        const nextLine = cleanLine(rawLines[i]);
+        const nextRaw = rawLines[i];
+        const nextLine = cleanLine(nextRaw);
         const nextUl = /^(?:[-*•▪◦])\s+(.+)$/.exec(nextLine);
         if (!nextUl) break;
         items.push(cleanLine(nextUl[1]));
+        levels.push(countLeadingIndentLevel(nextRaw));
         i++;
       }
-      blocks.push({ kind: "list", ordered: false, items });
+      blocks.push({
+        kind: "list",
+        ordered: false,
+        items,
+        levels: normalizeListLevels(items.length, levels),
+      });
       continue;
     }
 
-    // Ordered numbered list ("1. ...", "2. ..." or "1) ...") vs single heading
-    // Note: Do NOT treat "1.1 Latar Belakang" as a numbered list item
+    // Ordered numbered list ("1. ...", "2. ..." or indented "a. ...") vs single heading
     const olMatch = /^(\d+)[.)]\s+(.+)$/.exec(line);
     const isDecimalHeading = /^\d+\.\d+/.test(line);
     if (olMatch && !isDecimalHeading) {
-      // Peek ahead to see if there is a "2. " or if the item is clearly a sentence
       const collected: string[] = [cleanLine(olMatch[2])];
+      const levels: number[] = [0];
       let j = i + 1;
       let expectedNum = Number(olMatch[1]) + 1;
+
       while (j < rawLines.length) {
-        const nextLine = cleanLine(rawLines[j]);
+        const nextRaw = rawLines[j];
+        const nextLine = cleanLine(nextRaw);
         if (!nextLine) break;
         if (/^\d+\.\d+/.test(nextLine)) break;
+
+        const indentLvl = countLeadingIndentLevel(nextRaw);
+        const subAlphaMatch = /^[a-z][.)]\s+(.+)$/.exec(nextLine);
+        if (indentLvl >= 1 && subAlphaMatch) {
+          collected.push(cleanLine(subAlphaMatch[1]));
+          levels.push(indentLvl);
+          j++;
+          continue;
+        }
+
         const nextOl = /^(\d+)[.)]\s+(.+)$/.exec(nextLine);
         if (!nextOl || Number(nextOl[1]) !== expectedNum) break;
         collected.push(cleanLine(nextOl[2]));
+        levels.push(indentLvl);
         expectedNum++;
         j++;
       }
@@ -108,7 +139,12 @@ export function rawTextToInputBlocks(rawText: string): RawInputBlock[] {
         /[.?!"”)]$/.test(collected[0]) || collected[0].length > 55;
 
       if (collected.length >= 2 || looksLikeSentence) {
-        blocks.push({ kind: "list", ordered: true, items: collected });
+        blocks.push({
+          kind: "list",
+          ordered: true,
+          items: collected,
+          levels: normalizeListLevels(collected.length, levels),
+        });
         i = j;
         continue;
       }
@@ -140,50 +176,82 @@ const KNOWN_SUBSECTION_RE =
   /^(latar\s+belakang(\s+masalah)?|rumusan\s+masalah|identifikasi\s+masalah|batasan\s+masalah|tujuan(\s+penulisan|\s+penelitian|\s+makalah)?|manfaat(\s+penulisan|\s+penelitian|\s+makalah)?|kesimpulan|simpulan|saran)[\s:]*$/i;
 
 function isLikelyHeadingLine(text: string): boolean {
-  if (text.length > 120) return false;
-  // Headings rarely end with a full stop unless abbreviated
+  if (!text || text.length > 110) return false;
+  if (/[?!]\s*$/.test(text)) return false;
   if (/\.\s*$/.test(text) && !/\b(dkk|dll|dsb|pt|cv|tbk|no)\.\s*$/i.test(text)) {
     return false;
   }
   return true;
 }
 
-function parseSubHeadingLevel1(block: RawInputBlock): string | null {
+function defaultChapterTitle(babNumberToken: string, chapterIndex: number): string {
+  const norm = babNumberToken.trim().toUpperCase();
+  if (norm === "I" || norm === "1" || chapterIndex === 0) {
+    return "PENDAHULUAN";
+  }
+  return "PEMBAHASAN";
+}
+
+type SubSectionOrigin = "alpha" | "decimal" | "numbered" | "plain";
+
+function parseSubHeadingLevel1(
+  block: RawInputBlock,
+  allowSingleNumberedHeading: boolean
+): { title: string; origin: SubSectionOrigin } | null {
   const text = cleanLine(block.text || "")
     .replace(/^\*\*\*(.+)\*\*\*$/, "$1")
     .replace(/^\*\*(.+)\*\*$/, "$1")
     .trim();
   if (!text) return null;
 
-  // Decimal level 1: "1.1 Latar Belakang" (but NOT "1.1.1 ...")
+  // Decimal level 1: "1.1 Latar Belakang"
   const dec1 = /^\d+\.\d+(?!\.\d)\s*\.?\s+(.+)$/.exec(text);
   if (dec1 && isLikelyHeadingLine(dec1[1])) {
-    return cleanLine(dec1[1]);
+    return { title: cleanLine(dec1[1]), origin: "decimal" };
   }
 
   // Alpha level 1: "A. Latar Belakang"
   const alpha1 = /^[A-Z]\.\s+(.+)$/.exec(text);
   if (alpha1 && isLikelyHeadingLine(alpha1[1])) {
-    return cleanLine(alpha1[1]);
+    return { title: cleanLine(alpha1[1]), origin: "alpha" };
+  }
+
+  // Numbered level 1 ("1. Latar Belakang") ONLY when chapter has not started an alpha/decimal subsection
+  // or is already using single-number top-level subsections
+  if (allowSingleNumberedHeading) {
+    const num1 = /^\d+\.\s+(.+)$/.exec(text);
+    if (num1 && isLikelyHeadingLine(num1[1])) {
+      return { title: cleanLine(num1[1]), origin: "numbered" };
+    }
   }
 
   // Known academic sub-bab titles without prefix
   if (KNOWN_SUBSECTION_RE.test(text)) {
-    return cleanLine(text.replace(/[\s:]+$/, ""));
+    return {
+      title: cleanLine(text.replace(/[\s:]+$/, "")),
+      origin: "plain",
+    };
   }
 
   if (block.kind === "heading2" && isLikelyHeadingLine(text)) {
-    return cleanLine(
-      text
-        .replace(/^\d+\.\d+\.?\s+/, "")
-        .replace(/^[A-Z]\.\s+/, "")
-    );
+    return {
+      title: cleanLine(
+        text
+          .replace(/^\d+\.\d+\.?\s+/, "")
+          .replace(/^[A-Z]\.\s+/, "")
+          .replace(/^\d+\.\s+/, "")
+      ),
+      origin: "plain",
+    };
   }
 
   return null;
 }
 
-function parseSubHeadingLevel2(block: RawInputBlock): string | null {
+function parseSubHeadingLevel2(
+  block: RawInputBlock,
+  parentOrigin: SubSectionOrigin | null
+): string | null {
   const text = cleanLine(block.text || "")
     .replace(/^\*\*\*(.+)\*\*\*$/, "$1")
     .replace(/^\*\*(.+)\*\*$/, "$1")
@@ -194,6 +262,14 @@ function parseSubHeadingLevel2(block: RawInputBlock): string | null {
   const dec2 = /^\d+\.\d+\.\d+\.?\s+(.+)$/.exec(text);
   if (dec2 && isLikelyHeadingLine(dec2[1])) {
     return cleanLine(dec2[1]);
+  }
+
+  // Classic level 2: "1. Pengertian Umum" inside an "A. ..." or plain subsection
+  if (parentOrigin === "alpha" || parentOrigin === "plain") {
+    const classic2 = /^\d+\.\s+(.+)$/.exec(text);
+    if (classic2 && isLikelyHeadingLine(classic2[1])) {
+      return cleanLine(classic2[1]);
+    }
   }
 
   if (block.kind === "heading3" && isLikelyHeadingLine(text)) {
@@ -211,10 +287,10 @@ function parseAuthorLine(line: string): AuthorInfo | null {
   const cleaned = line.replace(/^(?:\d+[.)]|[-•*])\s*/, "").trim();
   if (!cleaned) return null;
 
-  // Pattern 1: "Andi Pratama (230101001)" or "Andi Pratama (NIM: 230101001)"
-  const parenMatch = /^(.+?)\s*\(\s*(?:nim\s*[:.\-]?\s*)?([A-Za-z0-9./\-]{5,20})\s*\)$/i.exec(
-    cleaned
-  );
+  const parenMatch =
+    /^(.+?)\s*\(\s*(?:nim\s*[:.\-]?\s*)?([A-Za-z0-9./\-]{5,20})\s*\)$/i.exec(
+      cleaned
+    );
   if (parenMatch) {
     return {
       id: createId("author"),
@@ -223,11 +299,14 @@ function parseAuthorLine(line: string): AuthorInfo | null {
     };
   }
 
-  // Pattern 2: "Andi Pratama - 230101001" or "Andi Pratama / 230101001" or "Andi Pratama : 230101001"
-  const sepMatch = /^([^0-9:\/\-]{3,60})\s*[:\/\-–]\s*(?:nim\s*[:.\-]?\s*)?(\d[A-Za-z0-9./\-]{4,19})$/i.exec(
-    cleaned
-  );
-  if (sepMatch && !/^(mata\s*kuliah|dosen|prodi|program|fakultas|tahun)/i.test(sepMatch[1])) {
+  const sepMatch =
+    /^([^0-9:\/\-]{3,60})\s*[:\/\-–]\s*(?:nim\s*[:.\-]?\s*)?(\d[A-Za-z0-9./\-]{4,19})$/i.exec(
+      cleaned
+    );
+  if (
+    sepMatch &&
+    !/^(mata\s*kuliah|dosen|prodi|program|fakultas|tahun)/i.test(sepMatch[1])
+  ) {
     return {
       id: createId("author"),
       name: cleanLine(sepMatch[1]),
@@ -245,6 +324,7 @@ function toContentBlock(raw: RawInputBlock): ContentBlock | null {
       type: "list",
       ordered: Boolean(raw.ordered),
       items: raw.items,
+      levels: normalizeListLevels(raw.items.length, raw.levels),
     };
   }
   if (raw.kind === "table" && (raw.headers?.length || raw.rows?.length)) {
@@ -253,6 +333,7 @@ function toContentBlock(raw: RawInputBlock): ContentBlock | null {
       type: "table",
       headers: raw.headers || [],
       rows: raw.rows || [],
+      hasHeader: raw.hasHeader !== false,
       caption: raw.caption,
     };
   }
@@ -318,12 +399,13 @@ export function classifyBlocksToPaper(
 
   let currentChapter = null as ChapterNode | null;
   let currentSubSection = null as SubSectionNode | null;
+  let currentSubSectionOrigin = null as SubSectionOrigin | null;
   let currentChildSubSection = null as SubSectionNode | null;
 
   const detectedNumberingVote = { decimal: 0, alpha: 0 };
 
   const startChapter = (rawTitle: string) => {
-    const cleanedTitle = cleanLine(rawTitle).toUpperCase() || "BAB BARU";
+    const cleanedTitle = cleanLine(rawTitle).toUpperCase() || "PENDAHULUAN";
     currentChapter = {
       id: createId("ch"),
       title: cleanedTitle,
@@ -332,11 +414,12 @@ export function classifyBlocksToPaper(
     };
     chapters.push(currentChapter);
     currentSubSection = null;
+    currentSubSectionOrigin = null;
     currentChildSubSection = null;
     state = "chapter";
   };
 
-  const startSubSection = (title: string) => {
+  const startSubSection = (title: string, origin: SubSectionOrigin = "plain") => {
     if (!currentChapter) {
       startChapter("PENDAHULUAN");
     }
@@ -346,13 +429,14 @@ export function classifyBlocksToPaper(
       blocks: [],
       children: [],
     };
+    currentSubSectionOrigin = origin;
     currentChapter!.sections.push(currentSubSection);
     currentChildSubSection = null;
   };
 
   const startChildSubSection = (title: string) => {
     if (!currentSubSection) {
-      startSubSection(title);
+      startSubSection(title, "plain");
       return;
     }
     currentChildSubSection = {
@@ -378,19 +462,17 @@ export function classifyBlocksToPaper(
   while (idx < blocks.length) {
     const raw = blocks[idx];
     const rawTextLine = cleanLine(raw.text || "");
-    // Unwrap outer **bold** or *italic* for structural heading detection while preserving inline styles in body paragraphs
     const text = rawTextLine
       .replace(/^\*\*\*(.+)\*\*\*$/, "$1")
       .replace(/^\*\*(.+)\*\*$/, "$1")
       .trim();
 
-    // Skip manual TOC dotted lines anywhere in front matter
     if (text && stripTrailingDotsAndPageNum(text) && state !== "bibliography") {
       idx++;
       continue;
     }
 
-    // 1. Check top-level Structural Section Boundaries
+    // 1. Top-level Structural Section Boundaries
     if (text && KATA_PENGANTAR_RE.test(text)) {
       state = "kata-pengantar";
       idx++;
@@ -423,20 +505,31 @@ export function classifyBlocksToPaper(
 
       const babOnly = BAB_ONLY_RE.exec(text);
       if (babOnly) {
-        let nextTitle = "PEMBAHASAN";
+        let nextTitle = defaultChapterTitle(babOnly[1], chapters.length);
         const peek = blocks[idx + 1];
         const peekText = cleanLine(peek?.text || "")
           .replace(/^\*\*\*(.+)\*\*\*$/, "$1")
           .replace(/^\*\*(.+)\*\*$/, "$1")
           .trim();
+
+        const isPeekSubHeadingOrBoundary =
+          BAB_ONLY_RE.test(peekText) ||
+          BAB_WITH_TITLE_RE.test(peekText) ||
+          DAFTAR_PUSTAKA_RE.test(peekText) ||
+          KATA_PENGANTAR_RE.test(peekText) ||
+          KNOWN_SUBSECTION_RE.test(peekText) ||
+          /^[A-Z]\.\s+/.test(peekText) ||
+          /^\d+\.\d+/.test(peekText) ||
+          /^\d+[.)]\s+/.test(peekText);
+
         if (
           peek &&
+          peek.kind !== "list" &&
+          peek.kind !== "table" &&
           peekText &&
           peekText.length < 90 &&
-          !BAB_ONLY_RE.test(peekText) &&
-          !BAB_WITH_TITLE_RE.test(peekText) &&
-          !/^[A-Z]\.\s+/.test(peekText) &&
-          !/^\d+\.\d+/.test(peekText)
+          isLikelyHeadingLine(peekText) &&
+          !isPeekSubHeadingOrBoundary
         ) {
           nextTitle = peekText;
           idx += 2;
@@ -447,7 +540,6 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      // Implicit chapter heading without "BAB" prefix (e.g., standalone "PENDAHULUAN", "PEMBAHASAN", "PENUTUP")
       if (
         IMPLICIT_CHAPTER_RE.test(text) &&
         (raw.kind === "heading1" ||
@@ -461,12 +553,14 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      // Standalone "KESIMPULAN" when user didn't write "BAB III PENUTUP"
       if (STANDALONE_KESIMPULAN_RE.test(text) && state === "chapter") {
-        if (!currentChapter || !/penutup|kesimpulan|simpulan/i.test(currentChapter.title)) {
+        if (
+          !currentChapter ||
+          !/penutup|kesimpulan|simpulan/i.test(currentChapter.title)
+        ) {
           startChapter("PENUTUP");
         }
-        startSubSection("Kesimpulan");
+        startSubSection("Kesimpulan", "plain");
         idx++;
         continue;
       }
@@ -477,7 +571,7 @@ export function classifyBlocksToPaper(
         currentChapter &&
         /penutup|kesimpulan|simpulan/i.test(currentChapter.title)
       ) {
-        startSubSection("Saran");
+        startSubSection("Saran", "plain");
         idx++;
         continue;
       }
@@ -497,13 +591,12 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      // Check if user pasted a body paragraph without any BAB I or Kata Pengantar!
       if (text.length > 200) {
         warnings.push(
           "Ditemukan paragraf panjang di bagian awal tanpa label 'BAB I'. Sistem otomatis memasukkannya ke BAB I PENDAHULUAN."
         );
         startChapter("PENDAHULUAN");
-        startSubSection("Latar Belakang");
+        startSubSection("Latar Belakang", "plain");
         const blk = toContentBlock(raw);
         if (blk) pushBodyBlock(blk);
         idx++;
@@ -557,9 +650,8 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      const dosenMatch = /^dosen(\s+pengampu|\s+pembimbing)?\s*[:\-]\s*(.+)$/i.exec(
-        text
-      );
+      const dosenMatch =
+        /^dosen(\s+pengampu|\s+pembimbing)?\s*[:\-]\s*(.+)$/i.exec(text);
       if (dosenMatch) {
         cover.lecturerName = cleanLine(dosenMatch[2]);
         detectedCoverFields.add("Dosen Pengampu");
@@ -568,7 +660,11 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      if (/^(disusun\s+oleh|oleh|penyusun|nama\s+kelompok|anggota(\s+kelompok)?)(\s*\d*)?\s*[:\-]?$/i.test(text)) {
+      if (
+        /^(disusun\s+oleh|oleh|penyusun|nama\s+kelompok|anggota(\s+kelompok)?)(\s*\d*)?\s*[:\-]?$/i.test(
+          text
+        )
+      ) {
         inCoverAuthorList = true;
         idx++;
         continue;
@@ -604,7 +700,9 @@ export function classifyBlocksToPaper(
       }
 
       if (/^(program\s+studi|prodi|jurusan)\b/i.test(text)) {
-        cover.programStudy = text.replace(/^prodi\s*[:\-]?\s*/i, "PROGRAM STUDI ").toUpperCase();
+        cover.programStudy = text
+          .replace(/^prodi\s*[:\-]?\s*/i, "PROGRAM STUDI ")
+          .toUpperCase();
         detectedCoverFields.add("Program Studi");
         inCoverAuthorList = false;
         idx++;
@@ -639,10 +737,31 @@ export function classifyBlocksToPaper(
         continue;
       }
 
+      // Lookahead: a short non-numeric line immediately preceding a 4-digit year is the City (even without university label)
+      const nextRawText = cleanLine(blocks[idx + 1]?.text || "")
+        .replace(/^\*\*|\*\*$/g, "")
+        .trim();
+      const followedByYear = /^(19|20)\d{2}(\/\d{4})?$/.test(nextRawText);
+      if (
+        !cover.city &&
+        text.length <= 35 &&
+        !/\d/.test(text) &&
+        (followedByYear ||
+          Boolean(cover.university || cover.faculty || cover.programStudy))
+      ) {
+        cover.city = text.toUpperCase();
+        detectedCoverFields.add("Kota");
+        inCoverAuthorList = false;
+        idx++;
+        continue;
+      }
+
       if (
         inCoverAuthorList &&
         text.length <= 50 &&
-        !/^(program|fakultas|universitas|institut|sekolah|politeknik)/i.test(text)
+        !/^(program|fakultas|universitas|institut|sekolah|politeknik)/i.test(
+          text
+        )
       ) {
         cover.authors.push({ id: createId("author"), name: text, nim: "" });
         detectedCoverFields.add("Penulis");
@@ -650,20 +769,6 @@ export function classifyBlocksToPaper(
         continue;
       }
 
-      // City right after university/faculty/prodi
-      if (
-        (cover.university || cover.faculty || cover.programStudy) &&
-        !cover.city &&
-        text.length <= 35 &&
-        !/\d/.test(text)
-      ) {
-        cover.city = text.toUpperCase();
-        detectedCoverFields.add("Kota");
-        idx++;
-        continue;
-      }
-
-      // Otherwise treat as title (or append multi-line title)
       if (!cover.title) {
         cover.title = text.replace(/^["“]|["”]$/g, "").toUpperCase();
         detectedCoverFields.add("Judul");
@@ -673,18 +778,19 @@ export function classifyBlocksToPaper(
         cover.authors.length === 0 &&
         text.length < 120
       ) {
-        cover.title = `${cover.title} ${text.replace(/^["“]|["”]$/g, "").toUpperCase()}`;
+        cover.title = `${cover.title} ${text
+          .replace(/^["“]|["”]$/g, "")
+          .toUpperCase()}`;
       }
       idx++;
       continue;
     }
 
     if (state === "kata-pengantar") {
-      // Detect signature date line near the end e.g., "Bandung, November 2026"
       if (
         text &&
         text.length < 50 &&
-        /^[A-Za-z\s]+,\s*\d{0,2}\s*[A-Za-z]+\s+(19|20)\d{2}$/i.test(text)
+        /^[A-Za-z\s]+,\s*\d{0,2}\s*[A-Za-z]*\s*(19|20)\d{2}$/i.test(text)
       ) {
         signatureCityDate = text;
         idx++;
@@ -701,20 +807,21 @@ export function classifyBlocksToPaper(
     }
 
     if (state === "chapter") {
-      // Track numbering preference vote from input
       if (/^\d+\.\d+/.test(text)) detectedNumberingVote.decimal++;
       if (/^[A-Z]\.\s+/.test(text)) detectedNumberingVote.alpha++;
 
-      const sub2 = parseSubHeadingLevel2(raw);
+      const sub2 = parseSubHeadingLevel2(raw, currentSubSectionOrigin);
       if (sub2) {
         startChildSubSection(sub2);
         idx++;
         continue;
       }
 
-      const sub1 = parseSubHeadingLevel1(raw);
+      const allowSingleNumberedLevel1 =
+        currentSubSection === null || currentSubSectionOrigin === "numbered";
+      const sub1 = parseSubHeadingLevel1(raw, allowSingleNumberedLevel1);
       if (sub1) {
-        startSubSection(sub1);
+        startSubSection(sub1.title, sub1.origin);
         idx++;
         continue;
       }
@@ -732,7 +839,9 @@ export function classifyBlocksToPaper(
           if (c) bibliographyItems.push({ id: createId("bib"), text: c });
         }
       } else if (text) {
-        const stripped = text.replace(/^(?:\[\d+\]|\d+[.)]|[-•*])\s*/, "").trim();
+        const stripped = text
+          .replace(/^(?:\[\d+\]|\d+[.)]|[-•*])\s*/, "")
+          .trim();
         if (stripped) {
           bibliographyItems.push({ id: createId("bib"), text: stripped });
         }
@@ -755,7 +864,9 @@ export function classifyBlocksToPaper(
 
   if (!cover.title) {
     cover.title = "JUDUL MAKALAH";
-    warnings.push("Judul makalah belum terdeteksi di bagian awal; silakan lengkapi di tab Cover.");
+    warnings.push(
+      "Judul makalah belum terdeteksi di bagian awal; silakan lengkapi di bagian Sampul."
+    );
   }
 
   if (cover.authors.length === 0) {
@@ -763,7 +874,9 @@ export function classifyBlocksToPaper(
   }
 
   if (chapters.length === 0) {
-    warnings.push("Belum ada BAB yang terdeteksi. Sistem membuat kerangka BAB I Pendahuluan.");
+    warnings.push(
+      "Belum ada BAB yang terdeteksi. Sistem membuat kerangka BAB I Pendahuluan."
+    );
     chapters.push({
       id: createId("ch"),
       title: "PENDAHULUAN",
@@ -792,6 +905,10 @@ export function classifyBlocksToPaper(
     0
   );
 
+  const formattedCity = cover.city
+    ? cover.city.charAt(0).toUpperCase() + cover.city.slice(1).toLowerCase()
+    : "Jakarta";
+
   const paper: PaperDocument = {
     cover,
     formatConfig: {
@@ -812,9 +929,7 @@ export function classifyBlocksToPaper(
                 indent: true,
               },
             ],
-      signatureCityDate:
-        signatureCityDate ||
-        `${cover.city ? cover.city.charAt(0) + cover.city.slice(1).toLowerCase() : "Jakarta"}, ${cover.year}`,
+      signatureCityDate: signatureCityDate || `${formattedCity}, ${cover.year}`,
       signatureLabel: "Penulis",
       includeDaftarIsi: true,
     },

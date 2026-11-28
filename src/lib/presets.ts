@@ -132,36 +132,184 @@ export function formatSubSectionPrefix(
 }
 
 /**
- * Parses lightweight inline markdown (**bold**, *italic*, ***bold-italic***)
- * into styled runs shared across Preview, DOCX, and PDF engines.
+ * Normalizes list levels array (clamped to 0..2, ensuring first item starts at 0
+ * and no item jumps more than +1 level relative to previous item).
+ */
+export function normalizeListLevels(
+  itemCount: number,
+  rawLevels?: number[]
+): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < itemCount; i++) {
+    const raw = rawLevels?.[i] ?? 0;
+    const clamped = Math.max(0, Math.min(2, Math.floor(raw)));
+    const maxAllowed = i === 0 ? 0 : out[i - 1] + 1;
+    out.push(Math.min(clamped, maxAllowed));
+  }
+  return out;
+}
+
+/**
+ * Computes human-readable list marker per item across levels 0, 1, 2:
+ * Ordered: 0 -> "1.", 1 -> "a.", 2 -> "i."
+ * Unordered: 0 -> "•", 1 -> "◦", 2 -> "▪"
+ */
+export function computeListMarkers(
+  ordered: boolean,
+  itemCount: number,
+  rawLevels?: number[]
+): { levels: number[]; markers: string[] } {
+  const levels = normalizeListLevels(itemCount, rawLevels);
+  const counters = [0, 0, 0];
+  const bullets = ["•", "◦", "▪"];
+  const markers: string[] = [];
+
+  for (let i = 0; i < itemCount; i++) {
+    const lvl = levels[i];
+    // Reset deeper level counters whenever returning to a shallower/equal level
+    for (let d = lvl + 1; d <= 2; d++) {
+      counters[d] = 0;
+    }
+    counters[lvl]++;
+
+    if (!ordered) {
+      markers.push(bullets[lvl] || "•");
+    } else if (lvl === 0) {
+      markers.push(`${counters[0]}.`);
+    } else if (lvl === 1) {
+      markers.push(`${indexToAlpha(counters[1] - 1, true)}.`);
+    } else {
+      markers.push(`${toRoman(counters[2], true)}.`);
+    }
+  }
+
+  return { levels, markers };
+}
+
+export interface NestedListNode {
+  text: string;
+  children: NestedListNode[];
+}
+
+export function buildNestedListTree(
+  items: string[],
+  rawLevels?: number[]
+): NestedListNode[] {
+  const levels = normalizeListLevels(items.length, rawLevels);
+  const root: NestedListNode[] = [];
+  let lastL0: NestedListNode | null = null;
+  let lastL1: NestedListNode | null = null;
+
+  for (let i = 0; i < items.length; i++) {
+    const text = items[i];
+    if (!text.trim()) continue;
+    const lvl = levels[i];
+    const node: NestedListNode = { text, children: [] };
+
+    if (lvl === 0 || !lastL0) {
+      root.push(node);
+      lastL0 = node;
+      lastL1 = null;
+    } else if (lvl === 1) {
+      lastL0.children.push(node);
+      lastL1 = node;
+    } else {
+      (lastL1 || lastL0).children.push(node);
+    }
+  }
+
+  return root;
+}
+
+/**
+ * Strict CommonMark-inspired inline parser for ***bold-italic***, **bold**, *italic*, and \* escape.
+ * Literal spaced asterisks like `a * b * c` or inner asterisks like `**a*b**` are preserved accurately.
  */
 export function parseInlineRuns(input: string): InlineRun[] {
   if (!input) return [{ text: "" }];
+
   const runs: InlineRun[] = [];
-  const regex = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*)/g;
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
+  let plainBuf = "";
+  let i = 0;
 
-  while ((match = regex.exec(input)) !== null) {
-    if (match.index > lastIdx) {
-      runs.push({ text: input.slice(lastIdx, match.index) });
+  const flushPlain = () => {
+    if (plainBuf) {
+      runs.push({ text: plainBuf });
+      plainBuf = "";
     }
-    const token = match[0];
-    if (token.startsWith("***") && token.endsWith("***")) {
-      runs.push({ text: token.slice(3, -3), bold: true, italic: true });
-    } else if (token.startsWith("**") && token.endsWith("**")) {
-      runs.push({ text: token.slice(2, -2), bold: true });
-    } else if (token.startsWith("*") && token.endsWith("*")) {
-      runs.push({ text: token.slice(1, -1), italic: true });
+  };
+
+  while (i < input.length) {
+    // Handle escaped asterisk \*
+    if (input[i] === "\\" && i + 1 < input.length && input[i + 1] === "*") {
+      plainBuf += "*";
+      i += 2;
+      continue;
     }
-    lastIdx = regex.lastIndex;
+
+    if (input[i] === "*") {
+      // Count consecutive opening asterisks (max 3)
+      let delimLen = 0;
+      while (
+        delimLen < 3 &&
+        i + delimLen < input.length &&
+        input[i + delimLen] === "*"
+      ) {
+        delimLen++;
+      }
+
+      // Opening delimiter cannot be followed by whitespace or end of string
+      const afterOpen = input[i + delimLen];
+      if (afterOpen && !/\s/.test(afterOpen)) {
+        const delim = "*".repeat(delimLen);
+        let searchFrom = i + delimLen;
+        let foundClose = -1;
+
+        while (searchFrom < input.length) {
+          const pos = input.indexOf(delim, searchFrom);
+          if (pos === -1) break;
+          // Skip if escaped
+          if (pos > 0 && input[pos - 1] === "\\") {
+            searchFrom = pos + 1;
+            continue;
+          }
+          // Closing delimiter cannot be preceded by whitespace
+          if (pos > i + delimLen && !/\s/.test(input[pos - 1])) {
+            // For single '*', avoid matching the first '*' of a '**' pair
+            if (delimLen === 1 && input[pos + 1] === "*") {
+              searchFrom = pos + 2;
+              continue;
+            }
+            foundClose = pos;
+            break;
+          }
+          searchFrom = pos + 1;
+        }
+
+        if (foundClose !== -1) {
+          const innerContent = input
+            .slice(i + delimLen, foundClose)
+            .replace(/\\\*/g, "*");
+          flushPlain();
+          if (delimLen === 3) {
+            runs.push({ text: innerContent, bold: true, italic: true });
+          } else if (delimLen === 2) {
+            runs.push({ text: innerContent, bold: true });
+          } else {
+            runs.push({ text: innerContent, italic: true });
+          }
+          i = foundClose + delimLen;
+          continue;
+        }
+      }
+    }
+
+    plainBuf += input[i];
+    i++;
   }
 
-  if (lastIdx < input.length) {
-    runs.push({ text: input.slice(lastIdx) });
-  }
-
-  return runs.length > 0 ? runs : [{ text: input }];
+  flushPlain();
+  return runs.length > 0 ? runs : [{ text: "" }];
 }
 
 export function createId(prefix = "id"): string {

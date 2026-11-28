@@ -56,6 +56,8 @@ export interface ListBlock {
   type: "list";
   ordered: boolean;
   items: string[];
+  /** Indent level per item: 0 (main), 1 (sub-point), 2 (sub-sub-point) */
+  levels?: number[];
 }
 
 export interface TableBlock {
@@ -63,6 +65,7 @@ export interface TableBlock {
   type: "table";
   headers: string[];
   rows: string[][];
+  hasHeader?: boolean;
   caption?: string;
 }
 

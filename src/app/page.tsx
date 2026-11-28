@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { saveAs } from "file-saver";
+import dynamic from "next/dynamic";
 import {
   FileUp,
   ChevronDown,
@@ -9,22 +9,26 @@ import {
   BookOpenCheck,
   FileText,
   FileType2,
+  AlertTriangle,
 } from "lucide-react";
 import { PageSetupPopover } from "@/components/FormatSettingsBar";
-import { ImportModal } from "@/components/ImportModal";
 import { PaperPreview } from "@/components/PaperPreview";
 import {
   SectionAnchorId,
   SectionEditor,
 } from "@/components/SectionEditor";
-import { generateDocxBlob } from "@/lib/exporters/docxExporter";
-import { generatePdfBlob } from "@/lib/exporters/pdfExporter";
 import {
   createBlankPaper,
   createSamplePaper,
   isPaperSubstantiallyEmpty,
+  sanitizeLoadedPaper,
 } from "@/lib/samplePaper";
 import { PaperDocument } from "@/types/paper";
+
+const LazyImportModal = dynamic(
+  () => import("@/components/ImportModal").then((m) => m.ImportModal),
+  { ssr: false }
+);
 
 const STORAGE_KEY = "automakalah_draft_v2";
 
@@ -44,13 +48,13 @@ function loadInitialDraft(): PaperDocument {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
-      const parsed = JSON.parse(saved) as PaperDocument;
-      if (parsed?.cover && Array.isArray(parsed?.chapters)) {
-        return parsed;
+      const validated = sanitizeLoadedPaper(JSON.parse(saved));
+      if (validated) {
+        return validated;
       }
     }
   } catch {
-    // Ignore corrupt draft
+    // Ignore corrupt JSON
   }
   return createBlankPaper();
 }
@@ -83,6 +87,7 @@ function PaperWorkbench() {
   const [showDocMenu, setShowDocMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [dismissedBanner, setDismissedBanner] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"editor" | "preview">("editor");
   const [exportingType, setExportingType] = useState<"docx" | "pdf" | null>(
     null
@@ -91,13 +96,17 @@ function PaperWorkbench() {
   const docMenuRef = useRef<HTMLDivElement | null>(null);
   const exportRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  const updatePaper = (next: PaperDocument) => {
+    setPaper(next);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(paper));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setStorageWarning(null);
     } catch {
-      // Ignore quota limits
+      setStorageWarning(
+        "Penyimpanan draf otomatis di browser penuh (ukuran gambar terlalu besar). Ekspor naskah Anda ke .docx/.pdf agar tidak hilang saat halaman dimuat ulang."
+      );
     }
-  }, [paper]);
+  };
 
   useEffect(() => {
     if (!showExportMenu && !showDocMenu) return;
@@ -127,6 +136,10 @@ function PaperWorkbench() {
     setShowExportMenu(false);
     setExportingType("docx");
     try {
+      const [{ generateDocxBlob }, { saveAs }] = await Promise.all([
+        import("@/lib/exporters/docxExporter"),
+        import("file-saver"),
+      ]);
       const blob = await generateDocxBlob(paper);
       saveAs(blob, `${makeSafeFilename(paper.cover.title)}.docx`);
       showToast("Berhasil mengekspor dokumen .docx");
@@ -143,6 +156,10 @@ function PaperWorkbench() {
     setShowExportMenu(false);
     setExportingType("pdf");
     try {
+      const [{ generatePdfBlob }, { saveAs }] = await Promise.all([
+        import("@/lib/exporters/pdfExporter"),
+        import("file-saver"),
+      ]);
       const blob = await generatePdfBlob(paper);
       saveAs(blob, `${makeSafeFilename(paper.cover.title)}.pdf`);
       showToast("Berhasil mengekspor dokumen cetak .pdf");
@@ -163,7 +180,7 @@ function PaperWorkbench() {
       );
       if (!ok) return;
     }
-    setPaper(createBlankPaper());
+    updatePaper(createBlankPaper());
     setActiveAnchor("cover");
     setDismissedBanner(false);
     showToast("Kerangka makalah baru siap diisi");
@@ -177,7 +194,7 @@ function PaperWorkbench() {
       );
       if (!ok) return;
     }
-    setPaper(createSamplePaper());
+    updatePaper(createSamplePaper());
     setActiveAnchor("cover");
     showToast("Contoh makalah lengkap berhasil dimuat");
   };
@@ -188,7 +205,6 @@ function PaperWorkbench() {
     <div className="flex h-screen flex-col overflow-hidden bg-zinc-50">
       {/* Compact Precision Header (Single 48px Bar) */}
       <header className="z-30 flex h-12 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4">
-        {/* Left: Minimalist Geometric Mark & Document Title Preview */}
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-2">
             <div className="flex h-6 w-6 items-center justify-center rounded bg-zinc-900 font-mono text-[11px] font-bold text-white select-none">
@@ -206,12 +222,13 @@ function PaperWorkbench() {
           </span>
         </div>
 
-        {/* Right: Clean Monochrome Workbench Controls */}
         <div className="flex items-center gap-2">
-          {/* Document Menu (Blank / Sample) */}
+          {/* Document Menu */}
           <div ref={docMenuRef} className="relative">
             <button
               type="button"
+              aria-haspopup="menu"
+              aria-expanded={showDocMenu}
               onClick={() => setShowDocMenu((v) => !v)}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
             >
@@ -220,9 +237,13 @@ function PaperWorkbench() {
             </button>
 
             {showDocMenu && (
-              <div className="absolute right-0 top-10 z-50 w-60 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl">
+              <div
+                role="menu"
+                className="absolute right-0 top-10 z-50 w-60 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl"
+              >
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={handleNewBlankPaper}
                   className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
                 >
@@ -239,6 +260,7 @@ function PaperWorkbench() {
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={handleLoadSamplePaper}
                   className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
                 >
@@ -271,14 +293,16 @@ function PaperWorkbench() {
             onToggle={() => setShowSetupPopover((v) => !v)}
             onClose={() => setShowSetupPopover(false)}
             onChange={(nextConfig) =>
-              setPaper({ ...paper, formatConfig: nextConfig })
+              updatePaper({ ...paper, formatConfig: nextConfig })
             }
           />
 
-          {/* Unified Single Primary Export Button */}
+          {/* Unified Export Button */}
           <div ref={exportRef} className="relative">
             <button
               type="button"
+              aria-haspopup="menu"
+              aria-expanded={showExportMenu}
               disabled={exportingType !== null}
               onClick={() => setShowExportMenu((v) => !v)}
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
@@ -294,9 +318,13 @@ function PaperWorkbench() {
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl">
+              <div
+                role="menu"
+                className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl"
+              >
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={handleDownloadPdf}
                   className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
                 >
@@ -313,6 +341,7 @@ function PaperWorkbench() {
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={handleDownloadDocx}
                   className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
                 >
@@ -331,6 +360,19 @@ function PaperWorkbench() {
           </div>
         </div>
       </header>
+
+      {/* Persistent Autosave Quota Alert */}
+      {storageWarning && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>{storageWarning}</span>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Pane Switcher */}
       <div className="flex border-b border-zinc-200 bg-zinc-100 p-1 lg:hidden">
@@ -358,7 +400,7 @@ function PaperWorkbench() {
         </button>
       </div>
 
-      {/* True 2-Pane Split Workbench (50% Clean Editor / 50% Synced Print Preview) */}
+      {/* True 2-Pane Split Workbench */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main
           className={`min-h-0 flex-1 overflow-hidden lg:block lg:w-1/2 ${
@@ -369,7 +411,7 @@ function PaperWorkbench() {
             paper={paper}
             activeAnchor={activeAnchor}
             onSelectAnchor={setActiveAnchor}
-            onChangePaper={setPaper}
+            onChangePaper={updatePaper}
             isBlankBannerVisible={isBlank && !dismissedBanner}
             onDismissBlankBanner={() => setDismissedBanner(true)}
             onOpenImportModal={() => setShowImportModal(true)}
@@ -386,21 +428,25 @@ function PaperWorkbench() {
         </section>
       </div>
 
-      {/* Import Modal */}
-      <ImportModal
-        isOpen={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        currentFormatConfig={paper.formatConfig}
-        onApplyImportedPaper={(importedPaper) => {
-          setPaper(importedPaper);
-          setActiveAnchor("cover");
-          showToast("Naskah berhasil dipetakan ke ruang kerja");
-        }}
-      />
+      {/* Lazy Import Modal */}
+      {showImportModal && (
+        <LazyImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          currentFormatConfig={paper.formatConfig}
+          onApplyImportedPaper={(importedPaper) => {
+            updatePaper(importedPaper);
+            setActiveAnchor("cover");
+            showToast("Naskah berhasil dipetakan ke ruang kerja");
+          }}
+        />
+      )}
 
-      {/* Minimalist Monochrome Toast */}
       {toastMsg && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs text-zinc-100 shadow-lg">
+        <div
+          role="status"
+          className="fixed right-5 bottom-5 z-50 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs text-zinc-100 shadow-lg"
+        >
           {toastMsg}
         </div>
       )}

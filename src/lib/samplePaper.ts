@@ -1,5 +1,5 @@
 import { DEFAULT_FORMAT_CONFIG, createId } from "@/lib/presets";
-import { PaperDocument } from "@/types/paper";
+import { ContentBlock, PaperDocument, SubSectionNode } from "@/types/paper";
 
 /**
  * Clean empty academic paper skeleton used as the default initial state
@@ -55,7 +55,13 @@ export function createBlankPaper(): PaperDocument {
             id: createId("sec"),
             title: "Rumusan Masalah",
             blocks: [
-              { id: createId("list"), type: "list", ordered: true, items: [""] },
+              {
+                id: createId("list"),
+                type: "list",
+                ordered: true,
+                items: [""],
+                levels: [0],
+              },
             ],
             children: [],
           },
@@ -63,7 +69,13 @@ export function createBlankPaper(): PaperDocument {
             id: createId("sec"),
             title: "Tujuan Penulisan",
             blocks: [
-              { id: createId("list"), type: "list", ordered: true, items: [""] },
+              {
+                id: createId("list"),
+                type: "list",
+                ordered: true,
+                items: [""],
+                levels: [0],
+              },
             ],
             children: [],
           },
@@ -221,6 +233,7 @@ export function createSamplePaper(): PaperDocument {
                   "Bagaimana dampak pemanfaatan kecerdasan buatan terhadap efektivitas belajar mahasiswa?",
                   "Apa saja tantangan etika akademik yang perlu diperhatikan dalam penggunaannya?",
                 ],
+                levels: [0, 0, 0],
               },
             ],
             children: [],
@@ -238,6 +251,7 @@ export function createSamplePaper(): PaperDocument {
                   "Menganalisis manfaat dan efektivitas pembelajaran berbantuan teknologi cerdas.",
                   "Merumuskan prinsip integritas akademik dalam pemanfaatan teknologi modern.",
                 ],
+                levels: [0, 0, 0],
               },
             ],
             children: [],
@@ -348,33 +362,114 @@ export function createSamplePaper(): PaperDocument {
 
 export const createDefaultPaper = createSamplePaper;
 
+export function hasNonEmptyBlocks(blocks: ContentBlock[]): boolean {
+  for (const b of blocks) {
+    if (b.type === "paragraph" && b.text.trim().length > 0) return true;
+    if (b.type === "list" && b.items.some((i) => i.trim().length > 0)) {
+      return true;
+    }
+    if (b.type === "table") return true;
+    if (b.type === "image" && Boolean(b.dataUrl)) return true;
+  }
+  return false;
+}
+
+export function hasNonEmptySubSection(sec: SubSectionNode): boolean {
+  if (hasNonEmptyBlocks(sec.blocks)) return true;
+  return sec.children.some(hasNonEmptySubSection);
+}
+
+/**
+ * Recursively checks every section of the document so user content in Kata Pengantar,
+ * tables, images, lists, nested subsections, cover metadata, or bibliography is never lost silently.
+ */
 export function isPaperSubstantiallyEmpty(paper: PaperDocument): boolean {
-  if (paper.cover.title.trim()) return false;
-  if (paper.cover.courseName.trim()) return false;
-  if (paper.cover.authors.some((a) => a.name.trim() || a.nim.trim())) {
+  const { cover, frontMatter, chapters, bibliography } = paper;
+
+  if (
+    cover.title.trim() ||
+    cover.subtitle.trim() ||
+    cover.courseName.trim() ||
+    cover.lecturerName.trim() ||
+    cover.programStudy.trim() ||
+    cover.faculty.trim() ||
+    cover.university.trim() ||
+    cover.city.trim() ||
+    Boolean(cover.logoDataUrl)
+  ) {
     return false;
   }
-  for (const ch of paper.chapters) {
-    if (
-      ch.blocks.some(
-        (b) => b.type === "paragraph" && b.text.trim().length > 0
-      )
-    ) {
-      return false;
-    }
-    for (const sec of ch.sections) {
-      if (
-        sec.blocks.some(
-          (b) =>
-            (b.type === "paragraph" && b.text.trim().length > 0) ||
-            (b.type === "list" && b.items.some((i) => i.trim().length > 0))
-        )
-      ) {
-        return false;
-      }
-    }
+
+  if (cover.authors.some((a) => a.name.trim() || a.nim.trim())) {
+    return false;
   }
+
+  if (
+    hasNonEmptyBlocks(frontMatter.kataPengantarBlocks) ||
+    frontMatter.signatureCityDate.trim()
+  ) {
+    return false;
+  }
+
+  for (const ch of chapters) {
+    if (hasNonEmptyBlocks(ch.blocks)) return false;
+    if (ch.sections.some(hasNonEmptySubSection)) return false;
+  }
+
+  if (bibliography.items.some((item) => item.text.trim().length > 0)) {
+    return false;
+  }
+
   return true;
+}
+
+/**
+ * Safely validates and merges persisted localStorage JSON onto a valid PaperDocument structure
+ * so partial or outdated drafts never crash rendering.
+ */
+export function sanitizeLoadedPaper(raw: unknown): PaperDocument | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as Partial<PaperDocument>;
+  if (!candidate.cover || !Array.isArray(candidate.chapters)) return null;
+
+  const fallback = createBlankPaper();
+  return {
+    cover: {
+      ...fallback.cover,
+      ...candidate.cover,
+      authors:
+        Array.isArray(candidate.cover.authors) &&
+        candidate.cover.authors.length > 0
+          ? candidate.cover.authors
+          : fallback.cover.authors,
+    },
+    formatConfig: {
+      ...fallback.formatConfig,
+      ...(candidate.formatConfig || {}),
+      marginsCm: {
+        ...fallback.formatConfig.marginsCm,
+        ...(candidate.formatConfig?.marginsCm || {}),
+      },
+    },
+    frontMatter: {
+      ...fallback.frontMatter,
+      ...(candidate.frontMatter || {}),
+      kataPengantarBlocks: Array.isArray(
+        candidate.frontMatter?.kataPengantarBlocks
+      )
+        ? candidate.frontMatter.kataPengantarBlocks
+        : fallback.frontMatter.kataPengantarBlocks,
+    },
+    chapters:
+      candidate.chapters.length > 0 ? candidate.chapters : fallback.chapters,
+    bibliography: {
+      ...fallback.bibliography,
+      ...(candidate.bibliography || {}),
+      items: Array.isArray(candidate.bibliography?.items)
+        ? candidate.bibliography.items
+        : fallback.bibliography.items,
+    },
+  };
 }
 
 export const SAMPLE_MESSY_RAW_TEXT = `MAKALAH

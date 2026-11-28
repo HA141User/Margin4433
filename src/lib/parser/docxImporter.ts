@@ -1,5 +1,5 @@
 import mammoth from "mammoth";
-import { DEFAULT_FORMAT_CONFIG } from "@/lib/presets";
+import { DEFAULT_FORMAT_CONFIG, normalizeListLevels } from "@/lib/presets";
 import {
   RawInputBlock,
   classifyBlocksToPaper,
@@ -16,6 +16,10 @@ function serializeInlineNode(node: Node): string {
 
   const el = node as HTMLElement;
   const tag = el.tagName.toLowerCase();
+  if (tag === "ul" || tag === "ol") {
+    return "";
+  }
+
   const inner = Array.from(el.childNodes).map(serializeInlineNode).join("");
 
   if (!inner.trim()) {
@@ -41,6 +45,25 @@ function serializeInlineNode(node: Node): string {
   return inner;
 }
 
+function extractNestedListItems(
+  listEl: Element,
+  depth: number,
+  items: string[],
+  levels: number[]
+) {
+  const clampedDepth = Math.min(2, depth);
+  listEl.querySelectorAll(":scope > li").forEach((li) => {
+    const txt = serializeInlineNode(li).replace(/\n+/g, " ").trim();
+    if (txt) {
+      items.push(txt);
+      levels.push(clampedDepth);
+    }
+    li.querySelectorAll(":scope > ul, :scope > ol").forEach((nested) => {
+      extractNestedListItems(nested, depth + 1, items, levels);
+    });
+  });
+}
+
 function htmlToInputBlocks(html: string): RawInputBlock[] {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, "text/html");
@@ -55,11 +78,13 @@ function htmlToInputBlocks(html: string): RawInputBlock[] {
       .map((l) => l.trim())
       .filter(Boolean);
     for (const line of lines) {
-      // Strip outer bold markers if the whole heading/line was bolded in Word
       const normalized =
         kind !== "paragraph"
           ? line.replace(/^\*\*(.+)\*\*$/, "$1")
-          : line.replace(/^\*\*((?:BAB\s+[IVXLCDM\d]+|[A-Z]\.\s+.+|\d+\.\d+\s+.+|KATA\s+PENGANTAR|DAFTAR\s+ISI|DAFTAR\s+PUSTAKA).*)\*\*$/i, "$1");
+          : line.replace(
+              /^\*\*((?:BAB\s+[IVXLCDM\d]+|[A-Z]\.\s+.+|\d+\.\d+\s+.+|KATA\s+PENGANTAR|DAFTAR\s+ISI|DAFTAR\s+PUSTAKA).*)\*\*$/i,
+              "$1"
+            );
       blocks.push({ kind, text: normalized });
     }
   };
@@ -81,36 +106,48 @@ function htmlToInputBlocks(html: string): RawInputBlock[] {
     }
     if (tag === "ul" || tag === "ol") {
       const items: string[] = [];
-      el.querySelectorAll(":scope > li").forEach((li) => {
-        const txt = serializeInlineNode(li).replace(/\n+/g, " ").trim();
-        if (txt) items.push(txt);
-      });
+      const levels: number[] = [];
+      extractNestedListItems(el, 0, items, levels);
       if (items.length > 0) {
         blocks.push({
           kind: "list",
           ordered: tag === "ol",
           items,
+          levels: normalizeListLevels(items.length, levels),
         });
       }
       return;
     }
     if (tag === "table") {
       const allRows: string[][] = [];
-      el.querySelectorAll("tr").forEach((tr) => {
+      const trElements = Array.from(el.querySelectorAll("tr"));
+      let firstRowHasExplicitHeader = false;
+
+      trElements.forEach((tr, rowIdx) => {
         const rowCells: string[] = [];
-        tr.querySelectorAll("th, td").forEach((cell) => {
+        const cells = tr.querySelectorAll("th, td");
+        if (
+          rowIdx === 0 &&
+          (tr.parentElement?.tagName.toLowerCase() === "thead" ||
+            tr.querySelector("th") !== null)
+        ) {
+          firstRowHasExplicitHeader = true;
+        }
+        cells.forEach((cell) => {
           rowCells.push(serializeInlineNode(cell).replace(/\n+/g, " ").trim());
         });
         if (rowCells.some(Boolean)) {
           allRows.push(rowCells);
         }
       });
+
       if (allRows.length > 0) {
-        // Check if this is actually a 2-column cover metadata table (e.g., "Nama | : Andi")
         const isTwoColMetadata =
           allRows.every((r) => r.length <= 3) &&
           allRows.some((r) =>
-            /^(nama|nim|mata\s*kuliah|dosen|kelas|prodi|jurusan)/i.test(r[0] || "")
+            /^(nama|nim|mata\s*kuliah|dosen|kelas|prodi|jurusan)/i.test(
+              r[0] || ""
+            )
           );
         if (isTwoColMetadata) {
           for (const r of allRows) {
@@ -121,11 +158,25 @@ function htmlToInputBlocks(html: string): RawInputBlock[] {
             if (joined) blocks.push({ kind: "paragraph", text: joined });
           }
         } else {
-          blocks.push({
-            kind: "table",
-            headers: allRows[0],
-            rows: allRows.slice(1),
-          });
+          const maxCols = Math.max(...allRows.map((r) => r.length), 1);
+          const paddedRows = allRows.map((r) =>
+            Array.from({ length: maxCols }, (_, i) => r[i] || "")
+          );
+          if (firstRowHasExplicitHeader) {
+            blocks.push({
+              kind: "table",
+              hasHeader: true,
+              headers: paddedRows[0],
+              rows: paddedRows.slice(1),
+            });
+          } else {
+            blocks.push({
+              kind: "table",
+              hasHeader: false,
+              headers: [],
+              rows: paddedRows,
+            });
+          }
         }
       }
       return;
@@ -142,7 +193,6 @@ function htmlToInputBlocks(html: string): RawInputBlock[] {
       return;
     }
     if (tag === "p") {
-      // Skip Word Table of Contents internal anchor paragraphs (<p><a href="#_Toc...">...</a></p>)
       const anchors = el.querySelectorAll("a[href^='#']");
       if (
         anchors.length > 0 &&
@@ -184,10 +234,8 @@ export async function parseDocxBufferToPaper(
   arrayBuffer: ArrayBuffer,
   baseFormatConfig: FormatConfig = DEFAULT_FORMAT_CONFIG
 ): Promise<{ paper: PaperDocument; report: ParseReport }> {
-  // Mammoth accepts { arrayBuffer } in browser and { buffer } in Node.js
   const isNodeBufferNeeded =
-    typeof window === "undefined" ||
-    typeof Buffer !== "undefined";
+    typeof window === "undefined" || typeof Buffer !== "undefined";
 
   const input = isNodeBufferNeeded
     ? { arrayBuffer, buffer: Buffer.from(arrayBuffer) }

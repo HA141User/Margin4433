@@ -9,13 +9,19 @@ import {
   Table as TableIcon,
   Image as ImageIcon,
 } from "lucide-react";
-import { createId } from "@/lib/presets";
-import { ContentBlock, ParagraphBlock } from "@/types/paper";
+import { compressImageFileToDataUrl } from "@/lib/imageUtils";
+import {
+  computeListMarkers,
+  createId,
+  normalizeListLevels,
+} from "@/lib/presets";
+import { ContentBlock, ListBlock, ParagraphBlock } from "@/types/paper";
 
 interface AutoTextareaProps {
   value: string;
   placeholder?: string;
   indent?: boolean;
+  ariaLabel?: string;
   inputRef?: (el: HTMLTextAreaElement | null) => void;
   onChange: (val: string) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -29,6 +35,7 @@ function AutoTextarea({
   value,
   placeholder,
   indent,
+  ariaLabel,
   inputRef,
   onChange,
   onKeyDown,
@@ -50,6 +57,7 @@ function AutoTextarea({
         inputRef?.(node);
       }}
       rows={1}
+      aria-label={ariaLabel}
       value={value}
       onFocus={onFocus}
       onChange={(e) => onChange(e.target.value)}
@@ -79,7 +87,9 @@ export function BlockListEditor({
   emptyPlaceholder = "Mulai ketik isi paragraf di sini...",
 }: BlockListEditorProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const blockRefs = useRef<Record<string, HTMLTextAreaElement | HTMLInputElement | null>>({});
+  const blockRefs = useRef<
+    Record<string, HTMLTextAreaElement | HTMLInputElement | null>
+  >({});
   const pendingFocus = useRef<{ id: string; cursor: number } | null>(null);
 
   useEffect(() => {
@@ -113,7 +123,6 @@ export function BlockListEditor({
   ) => {
     const el = e.currentTarget;
 
-    // Enter -> Split into a new seamless paragraph block right below
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       const start = el.selectionStart ?? block.text.length;
@@ -136,7 +145,6 @@ export function BlockListEditor({
       return;
     }
 
-    // Backspace at very start -> Merge into previous paragraph or remove empty block
     if (
       e.key === "Backspace" &&
       el.selectionStart === 0 &&
@@ -146,10 +154,7 @@ export function BlockListEditor({
         e.preventDefault();
         const prev = blocks[idx - 1] as ParagraphBlock;
         const joinPos = prev.text.length;
-        const mergedText =
-          prev.text && block.text
-            ? `${prev.text}${prev.text.endsWith(" ") ? "" : ""}${block.text}`
-            : prev.text + block.text;
+        const mergedText = prev.text + block.text;
         const next = [...blocks];
         next[idx - 1] = { ...prev, text: mergedText };
         next.splice(idx, 1);
@@ -160,6 +165,99 @@ export function BlockListEditor({
       if (block.text === "" && blocks.length > 1) {
         e.preventDefault();
         removeBlock(idx);
+      }
+    }
+  };
+
+  const handleListKeyDown = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    blockIdx: number,
+    block: ListBlock,
+    itemIdx: number,
+    normalizedLevels: number[]
+  ) => {
+    const item = block.items[itemIdx] || "";
+    const curLevel = normalizedLevels[itemIdx] ?? 0;
+
+    // Tab / Shift+Tab -> Indent or Outdent list item
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const nextLevels = [...normalizedLevels];
+      if (e.shiftKey) {
+        if (curLevel > 0) {
+          nextLevels[itemIdx] = curLevel - 1;
+          updateBlock(blockIdx, {
+            ...block,
+            levels: normalizeListLevels(block.items.length, nextLevels),
+          });
+        }
+      } else if (itemIdx > 0) {
+        const maxAllowed = Math.min(2, normalizedLevels[itemIdx - 1] + 1);
+        if (curLevel < maxAllowed) {
+          nextLevels[itemIdx] = curLevel + 1;
+          updateBlock(blockIdx, {
+            ...block,
+            levels: normalizeListLevels(block.items.length, nextLevels),
+          });
+        }
+      }
+      return;
+    }
+
+    // Enter -> Outdent if empty sub-item, otherwise add new item at same level
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (item.trim() === "" && curLevel > 0) {
+        const nextLevels = [...normalizedLevels];
+        nextLevels[itemIdx] = curLevel - 1;
+        updateBlock(blockIdx, {
+          ...block,
+          levels: normalizeListLevels(block.items.length, nextLevels),
+        });
+        return;
+      }
+
+      const nextItems = [...block.items];
+      const nextLevels = [...normalizedLevels];
+      nextItems.splice(itemIdx + 1, 0, "");
+      nextLevels.splice(itemIdx + 1, 0, curLevel);
+      pendingFocus.current = {
+        id: `${block.id}_${itemIdx + 1}`,
+        cursor: 0,
+      };
+      updateBlock(blockIdx, {
+        ...block,
+        items: nextItems,
+        levels: normalizeListLevels(nextItems.length, nextLevels),
+      });
+      return;
+    }
+
+    // Backspace on empty item -> Outdent first if indented, otherwise delete item
+    if (e.key === "Backspace" && item === "") {
+      if (curLevel > 0) {
+        e.preventDefault();
+        const nextLevels = [...normalizedLevels];
+        nextLevels[itemIdx] = curLevel - 1;
+        updateBlock(blockIdx, {
+          ...block,
+          levels: normalizeListLevels(block.items.length, nextLevels),
+        });
+        return;
+      }
+      if (block.items.length > 1) {
+        e.preventDefault();
+        const nextItems = block.items.filter((_, i) => i !== itemIdx);
+        const nextLevels = normalizedLevels.filter((_, i) => i !== itemIdx);
+        pendingFocus.current = {
+          id: `${block.id}_${Math.max(0, itemIdx - 1)}`,
+          cursor: 9999,
+        };
+        updateBlock(blockIdx, {
+          ...block,
+          items: nextItems,
+          levels: normalizeListLevels(nextItems.length, nextLevels),
+        });
       }
     }
   };
@@ -178,7 +276,10 @@ export function BlockListEditor({
   const addList = (ordered: boolean) => {
     const id = createId("list");
     pendingFocus.current = { id: `${id}_0`, cursor: 0 };
-    onChange([...blocks, { id, type: "list", ordered, items: [""] }]);
+    onChange([
+      ...blocks,
+      { id, type: "list", ordered, items: [""], levels: [0] },
+    ]);
   };
 
   const addTable = () => {
@@ -187,6 +288,7 @@ export function BlockListEditor({
       {
         id: createId("tbl"),
         type: "table",
+        hasHeader: true,
         headers: ["Kolom 1", "Kolom 2"],
         rows: [["", ""]],
         caption: "Tabel 1. Judul Tabel",
@@ -194,26 +296,25 @@ export function BlockListEditor({
     ]);
   };
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onChange([
-          ...blocks,
-          {
-            id: createId("img"),
-            type: "image",
-            dataUrl: reader.result,
-            caption: "Gambar 1. Keterangan Gambar",
-            widthCm: 10,
-          },
-        ]);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file) return;
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      onChange([
+        ...blocks,
+        {
+          id: createId("img"),
+          type: "image",
+          dataUrl: compressedDataUrl,
+          caption: "Gambar 1. Keterangan Gambar",
+          widthCm: 10,
+        },
+      ]);
+    } catch {
+      // Ignore canceled/invalid image read
+    }
   };
 
   return (
@@ -228,8 +329,28 @@ export function BlockListEditor({
         </button>
       )}
 
-      {blocks.map((block, idx) => (
-        <div key={block.id} className="group relative flex items-start gap-3">
+      {blocks.map((block, idx) => {
+        const listMeta =
+          block.type === "list"
+            ? computeListMarkers(
+                block.ordered,
+                block.items.length,
+                block.levels
+              )
+            : null;
+        const tableShowHeader =
+          block.type === "table" ? block.hasHeader !== false : false;
+        const tableColCount =
+          block.type === "table"
+            ? Math.max(
+                tableShowHeader ? block.headers.length : 0,
+                ...block.rows.map((r) => r.length),
+                1
+              )
+            : 1;
+
+        return (
+          <div key={block.id} className="group relative flex items-start gap-3">
           {/* Left Precision Gutter */}
           <div className="w-11 shrink-0 pt-1.5 text-right font-mono text-[10px] text-zinc-300 select-none opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
             {block.type === "paragraph"
@@ -250,6 +371,7 @@ export function BlockListEditor({
                 <AutoTextarea
                   value={block.text}
                   indent={block.indent !== false}
+                  ariaLabel="Isi paragraf"
                   placeholder={
                     idx === 0
                       ? "Tulis isi paragraf... (Tekan Enter untuk paragraf baru, gunakan *miring* atau **tebal**)"
@@ -262,7 +384,6 @@ export function BlockListEditor({
                   onKeyDown={(e) => handleParagraphKeyDown(e, idx, block)}
                 />
 
-                {/* Subtle Inline Hover Micro-Bar */}
                 <div className="absolute -top-2.5 right-0 hidden items-center gap-1 rounded border border-zinc-200 bg-white px-1.5 py-0.5 shadow-2xs group-hover:flex group-focus-within:flex">
                   <button
                     type="button"
@@ -300,6 +421,7 @@ export function BlockListEditor({
                   {blocks.length > 1 && (
                     <button
                       type="button"
+                      aria-label="Hapus paragraf"
                       onClick={() => removeBlock(idx)}
                       className="border-l border-zinc-200 pl-1 text-zinc-400 hover:text-red-600"
                       title="Hapus blok"
@@ -311,23 +433,33 @@ export function BlockListEditor({
               </div>
             )}
 
-            {/* Seamless List Block */}
-            {block.type === "list" && (
+            {/* Multi-level List Block with Tab / Shift+Tab */}
+            {block.type === "list" && listMeta && (
               <div className="my-1 space-y-1 border-l border-zinc-200 pl-3">
-                <div className="mb-1 flex items-center justify-between">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-400">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateBlock(idx, {
+                          ...block,
+                          ordered: !block.ordered,
+                        })
+                      }
+                      className="hover:text-zinc-800"
+                    >
+                      {block.ordered
+                        ? "Daftar Bernomor (ubah ke poin)"
+                        : "Daftar Poin (ubah ke nomor)"}
+                    </button>
+                    <span className="hidden text-zinc-300 sm:inline">·</span>
+                    <span className="hidden text-zinc-400/80 sm:inline">
+                      Tab / Shift+Tab untuk sub-poin
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      updateBlock(idx, { ...block, ordered: !block.ordered })
-                    }
-                    className="font-mono text-[10px] text-zinc-400 hover:text-zinc-800"
-                  >
-                    {block.ordered
-                      ? "Daftar Bernomor (klik ubah ke poin)"
-                      : "Daftar Poin (klik ubah ke nomor)"}
-                  </button>
-                  <button
-                    type="button"
+                    aria-label="Hapus daftar"
                     onClick={() => removeBlock(idx)}
                     className="text-zinc-300 opacity-0 group-hover:opacity-100 hover:text-red-600"
                   >
@@ -335,72 +467,103 @@ export function BlockListEditor({
                   </button>
                 </div>
 
-                {block.items.map((item, itemIdx) => (
-                  <div key={itemIdx} className="flex items-start gap-2">
-                    <span className="w-5 shrink-0 pt-1 text-right font-mono text-xs text-zinc-400 select-none">
-                      {block.ordered ? `${itemIdx + 1}.` : "•"}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <AutoTextarea
-                        value={item}
-                        indent={false}
-                        inputRef={(el) => {
-                          blockRefs.current[`${block.id}_${itemIdx}`] = el;
-                        }}
-                        onChange={(val) => {
-                          const nextItems = [...block.items];
-                          nextItems[itemIdx] = val;
-                          updateBlock(idx, { ...block, items: nextItems });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
+                {block.items.map((item, itemIdx) => {
+                  const lvl = listMeta.levels[itemIdx] ?? 0;
+                  const padClass =
+                    lvl === 0 ? "pl-0" : lvl === 1 ? "pl-6" : "pl-12";
+                  return (
+                    <div
+                      key={itemIdx}
+                      className={`flex items-start gap-2 ${padClass}`}
+                    >
+                      <span className="w-6 shrink-0 pt-1 text-right font-mono text-xs text-zinc-400 select-none">
+                        {listMeta.markers[itemIdx]}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <AutoTextarea
+                          value={item}
+                          indent={false}
+                          ariaLabel={`Butir daftar ${listMeta.markers[itemIdx]}`}
+                          inputRef={(el) => {
+                            blockRefs.current[`${block.id}_${itemIdx}`] = el;
+                          }}
+                          onChange={(val) => {
                             const nextItems = [...block.items];
-                            nextItems.splice(itemIdx + 1, 0, "");
-                            pendingFocus.current = {
-                              id: `${block.id}_${itemIdx + 1}`,
-                              cursor: 0,
-                            };
-                            updateBlock(idx, { ...block, items: nextItems });
-                          } else if (
-                            e.key === "Backspace" &&
-                            item === "" &&
-                            block.items.length > 1
-                          ) {
-                            e.preventDefault();
-                            const nextItems = block.items.filter(
-                              (_, i) => i !== itemIdx
-                            );
-                            pendingFocus.current = {
-                              id: `${block.id}_${Math.max(0, itemIdx - 1)}`,
-                              cursor: 999,
-                            };
-                            updateBlock(idx, { ...block, items: nextItems });
+                            nextItems[itemIdx] = val;
+                            updateBlock(idx, {
+                              ...block,
+                              items: nextItems,
+                              levels: listMeta.levels,
+                            });
+                          }}
+                          onKeyDown={(e) =>
+                            handleListKeyDown(
+                              e,
+                              idx,
+                              block,
+                              itemIdx,
+                              listMeta.levels
+                            )
                           }
-                        }}
-                        placeholder="Ketik butir lalu tekan Enter..."
-                      />
+                          placeholder={
+                            lvl === 0
+                              ? "Ketik butir (Enter baris baru, Tab jadi sub-poin)..."
+                              : "Ketik sub-poin (Shift+Tab kembali ke poin utama)..."
+                          }
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
             {/* Precision Table Block */}
             {block.type === "table" && (
               <div className="my-2 rounded-md border border-zinc-200 p-3">
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex items-center justify-between gap-2">
                   <input
                     type="text"
+                    aria-label="Judul tabel"
                     value={block.caption || ""}
                     onChange={(e) =>
-                      updateBlock(idx, { ...block, caption: e.target.value })
+                      updateBlock(idx, {
+                        ...block,
+                        caption: e.target.value,
+                      })
                     }
                     placeholder="Judul tabel (mis. Tabel 1. Data Responden)"
                     className="flex-1 bg-transparent font-mono text-xs text-zinc-600 focus:text-zinc-900 focus:outline-none"
                   />
+                  <label className="flex cursor-pointer items-center gap-1 font-mono text-[10px] text-zinc-500">
+                    <input
+                      type="checkbox"
+                      checked={tableShowHeader}
+                      onChange={(e) => {
+                        const nextHasHeader = e.target.checked;
+                        if (nextHasHeader && block.headers.length === 0) {
+                          updateBlock(idx, {
+                            ...block,
+                            hasHeader: true,
+                            headers: Array.from(
+                              { length: tableColCount },
+                              (_, i) => `Kolom ${i + 1}`
+                            ),
+                          });
+                        } else {
+                          updateBlock(idx, {
+                            ...block,
+                            hasHeader: nextHasHeader,
+                          });
+                        }
+                      }}
+                      className="accent-zinc-900"
+                    />
+                    Header
+                  </label>
                   <button
                     type="button"
+                    aria-label="Hapus tabel"
                     onClick={() => removeBlock(idx)}
                     className="text-zinc-400 hover:text-red-600"
                   >
@@ -409,42 +572,60 @@ export function BlockListEditor({
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr>
-                        {block.headers.map((h, cIdx) => (
-                          <th
-                            key={cIdx}
-                            className="border border-zinc-200 bg-zinc-50 p-1.5"
-                          >
-                            <input
-                              type="text"
-                              value={h}
-                              onChange={(e) => {
-                                const nextHeaders = [...block.headers];
-                                nextHeaders[cIdx] = e.target.value;
-                                updateBlock(idx, {
-                                  ...block,
-                                  headers: nextHeaders,
-                                });
-                              }}
-                              className="w-full bg-transparent font-semibold text-zinc-900 focus:outline-none"
-                            />
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
+                    {tableShowHeader && (
+                      <thead>
+                        <tr>
+                          {Array.from({ length: tableColCount }, (_, cIdx) => (
+                            <th
+                              key={cIdx}
+                              className="border border-zinc-200 bg-zinc-50 p-1.5"
+                            >
+                              <input
+                                type="text"
+                                aria-label={`Header kolom ${cIdx + 1}`}
+                                value={block.headers[cIdx] || ""}
+                                onChange={(e) => {
+                                  const nextHeaders = Array.from(
+                                    { length: tableColCount },
+                                    (_, i) => block.headers[i] || ""
+                                  );
+                                  nextHeaders[cIdx] = e.target.value;
+                                  updateBlock(idx, {
+                                    ...block,
+                                    headers: nextHeaders,
+                                  });
+                                }}
+                                className="w-full bg-transparent font-semibold text-zinc-900 focus:outline-none"
+                              />
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                    )}
                     <tbody>
                       {block.rows.map((row, rIdx) => (
                         <tr key={rIdx}>
-                          {block.headers.map((_, cIdx) => (
-                            <td key={cIdx} className="border border-zinc-200 p-1.5">
+                          {Array.from({ length: tableColCount }, (_, cIdx) => (
+                            <td
+                              key={cIdx}
+                              className="border border-zinc-200 p-1.5"
+                            >
                               <input
                                 type="text"
+                                aria-label={`Baris ${rIdx + 1} kolom ${cIdx + 1}`}
                                 value={row[cIdx] || ""}
                                 onChange={(e) => {
-                                  const nextRows = block.rows.map((r) => [...r]);
+                                  const nextRows = block.rows.map((r) =>
+                                    Array.from(
+                                      { length: tableColCount },
+                                      (_, i) => r[i] || ""
+                                    )
+                                  );
                                   nextRows[rIdx][cIdx] = e.target.value;
-                                  updateBlock(idx, { ...block, rows: nextRows });
+                                  updateBlock(idx, {
+                                    ...block,
+                                    rows: nextRows,
+                                  });
                                 }}
                                 className="w-full bg-transparent text-zinc-700 focus:outline-none"
                               />
@@ -463,7 +644,7 @@ export function BlockListEditor({
                         ...block,
                         rows: [
                           ...block.rows,
-                          Array(block.headers.length).fill(""),
+                          Array(tableColCount).fill(""),
                         ],
                       })
                     }
@@ -477,11 +658,22 @@ export function BlockListEditor({
                     onClick={() =>
                       updateBlock(idx, {
                         ...block,
-                        headers: [
-                          ...block.headers,
-                          `Kolom ${block.headers.length + 1}`,
-                        ],
-                        rows: block.rows.map((r) => [...r, ""]),
+                        headers: tableShowHeader
+                          ? [
+                              ...Array.from(
+                                { length: tableColCount },
+                                (_, i) => block.headers[i] || ""
+                              ),
+                              `Kolom ${tableColCount + 1}`,
+                            ]
+                          : block.headers,
+                        rows: block.rows.map((r) => [
+                          ...Array.from(
+                            { length: tableColCount },
+                            (_, i) => r[i] || ""
+                          ),
+                          "",
+                        ]),
                       })
                     }
                     className="text-zinc-500 hover:text-zinc-900"
@@ -498,6 +690,7 @@ export function BlockListEditor({
                 <div className="mb-2 flex justify-end">
                   <button
                     type="button"
+                    aria-label="Hapus gambar"
                     onClick={() => removeBlock(idx)}
                     className="text-zinc-400 hover:text-red-600"
                   >
@@ -507,12 +700,13 @@ export function BlockListEditor({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={block.dataUrl}
-                  alt={block.caption || ""}
+                  alt={block.caption || "Gambar makalah"}
                   className="mx-auto max-h-44 object-contain"
                 />
                 <div className="mt-2 flex items-center gap-3 border-t border-zinc-200/80 pt-2">
                   <input
                     type="text"
+                    aria-label="Keterangan gambar"
                     value={block.caption || ""}
                     onChange={(e) =>
                       updateBlock(idx, { ...block, caption: e.target.value })
@@ -542,9 +736,10 @@ export function BlockListEditor({
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
 
-      {/* Whisper-quiet Insert Strip */}
+      {/* Insert Strip */}
       <div className="flex items-center gap-3 pl-14 pt-1 text-[11px] text-zinc-400">
         <button
           type="button"

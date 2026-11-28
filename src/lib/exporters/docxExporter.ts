@@ -20,41 +20,20 @@ import {
   TextRun,
   WidthType,
 } from "docx";
+import { decodeDataUrlImage } from "@/lib/imageUtils";
 import {
   cmToTwips,
   formatChapterLabel,
   formatSubSectionPrefix,
+  normalizeListLevels,
   parseInlineRuns,
 } from "@/lib/presets";
 import { ContentBlock, PaperDocument } from "@/types/paper";
 
 const FONT_FAMILY = "Times New Roman";
 
-function dataUrlToUint8Array(
-  dataUrl: string
-): { bytes: Uint8Array; type: "png" | "jpg" | "gif" | "bmp" } | null {
-  const match = /^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/.exec(dataUrl);
-  if (!match) return null;
-  const mimeSub = match[1].toLowerCase();
-  const base64 = match[2];
-  const type: "png" | "jpg" | "gif" | "bmp" =
-    mimeSub === "jpeg" || mimeSub === "jpg"
-      ? "jpg"
-      : mimeSub === "gif"
-        ? "gif"
-        : mimeSub === "bmp"
-          ? "bmp"
-          : "png";
-
-  if (typeof Buffer !== "undefined") {
-    return { bytes: new Uint8Array(Buffer.from(base64, "base64")), type };
-  }
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return { bytes, type };
+interface DocxRenderContext {
+  nextOrderedListInstance: number;
 }
 
 function makeInlineTextRuns(
@@ -88,7 +67,8 @@ function noBorders() {
 
 function renderContentBlocksToDocx(
   blocks: ContentBlock[],
-  doc: PaperDocument
+  doc: PaperDocument,
+  ctx: DocxRenderContext
 ): Array<Paragraph | Table> {
   const out: Array<Paragraph | Table> = [];
   const sizeHalfPt = doc.formatConfig.fontSizePt * 2;
@@ -117,35 +97,58 @@ function renderContentBlocksToDocx(
         })
       );
     } else if (block.type === "list") {
-      const nonEmptyItems = block.items.filter((it) => it.trim().length > 0);
-      if (nonEmptyItems.length === 0) continue;
-      nonEmptyItems.forEach((item) => {
+      const normalizedLevels = normalizeListLevels(
+        block.items.length,
+        block.levels
+      );
+      const entries = block.items
+        .map((item, idx) => ({ item, level: normalizedLevels[idx] }))
+        .filter((e) => e.item.trim().length > 0);
+      if (entries.length === 0) continue;
+
+      const instanceId = block.ordered
+        ? ctx.nextOrderedListInstance++
+        : undefined;
+
+      entries.forEach(({ item, level }) => {
         out.push(
           new Paragraph({
             alignment: AlignmentType.JUSTIFIED,
             spacing: { line: lineTwips, after: 80 },
             numbering: {
               reference: block.ordered ? "makalah-ordered" : "makalah-bullet",
-              level: 0,
+              level,
+              ...(typeof instanceId === "number" ? { instance: instanceId } : {}),
             },
             children: makeInlineTextRuns(item, sizeHalfPt),
           })
         );
       });
     } else if (block.type === "table") {
+      const showHeader = block.hasHeader !== false && block.headers.length > 0;
+      const colCount = Math.max(
+        showHeader ? block.headers.length : 0,
+        ...block.rows.map((r) => r.length),
+        1
+      );
       const allRows: TableRow[] = [];
-      if (block.headers.length > 0) {
+      if (showHeader) {
         allRows.push(
           new TableRow({
             tableHeader: true,
-            children: block.headers.map(
-              (h) =>
+            children: Array.from(
+              { length: colCount },
+              (_, cIdx) =>
                 new TableCell({
                   children: [
                     new Paragraph({
                       alignment: AlignmentType.CENTER,
                       spacing: { before: 60, after: 60 },
-                      children: makeInlineTextRuns(h, sizeHalfPt, true),
+                      children: makeInlineTextRuns(
+                        block.headers[cIdx] || "",
+                        sizeHalfPt,
+                        true
+                      ),
                     }),
                   ],
                 })
@@ -156,14 +159,15 @@ function renderContentBlocksToDocx(
       for (const r of block.rows) {
         allRows.push(
           new TableRow({
-            children: r.map(
-              (cellText) =>
+            children: Array.from(
+              { length: colCount },
+              (_, cIdx) =>
                 new TableCell({
                   children: [
                     new Paragraph({
                       alignment: AlignmentType.LEFT,
                       spacing: { before: 60, after: 60 },
-                      children: makeInlineTextRuns(cellText, sizeHalfPt),
+                      children: makeInlineTextRuns(r[cIdx] || "", sizeHalfPt),
                     }),
                   ],
                 })
@@ -189,10 +193,11 @@ function renderContentBlocksToDocx(
         }
       }
     } else if (block.type === "image") {
-      const decoded = dataUrlToUint8Array(block.dataUrl);
+      const decoded = decodeDataUrlImage(block.dataUrl);
       if (decoded) {
         const widthPx = Math.round(((block.widthCm || 10) / 2.54) * 96);
-        const heightPx = Math.round(widthPx * 0.68);
+        const aspect = decoded.height / decoded.width;
+        const heightPx = Math.max(1, Math.round(widthPx * aspect));
         out.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -226,6 +231,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   const { cover, formatConfig, frontMatter, chapters, bibliography } = doc;
   const sizeHalfPt = formatConfig.fontSizePt * 2;
   const lineTwips = Math.round(formatConfig.lineSpacing * 240);
+  const renderCtx: DocxRenderContext = { nextOrderedListInstance: 0 };
 
   const pageMargin = {
     top: cmToTwips(formatConfig.marginsCm.top),
@@ -234,7 +240,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     right: cmToTwips(formatConfig.marginsCm.right),
   };
 
-  // A4: 210mm x 297mm
   const pageSize = {
     width: cmToTwips(21.0),
     height: cmToTwips(29.7),
@@ -243,7 +248,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   const emptyHeader = new Header({ children: [] });
   const emptyFooter = new Footer({ children: [] });
 
-  const makePageNumberParagraph = (align: (typeof AlignmentType)[keyof typeof AlignmentType]) =>
+  const makePageNumberParagraph = (
+    align: (typeof AlignmentType)[keyof typeof AlignmentType]
+  ) =>
     new Paragraph({
       alignment: align,
       children: [
@@ -255,7 +262,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       ],
     });
 
-  // --- SECTION 1: COVER PAGE (No page numbers) ---
+  // --- SECTION 1: COVER PAGE ---
   const coverChildren: Array<Paragraph | Table> = [];
 
   if (cover.paperTypeLabel.trim()) {
@@ -301,8 +308,12 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   }
 
   if (cover.logoDataUrl) {
-    const logo = dataUrlToUint8Array(cover.logoDataUrl);
+    const logo = decodeDataUrlImage(cover.logoDataUrl);
     if (logo) {
+      const maxBoxPx = 130;
+      const scale = Math.min(maxBoxPx / logo.width, maxBoxPx / logo.height);
+      const logoW = Math.max(1, Math.round(logo.width * scale));
+      const logoH = Math.max(1, Math.round(logo.height * scale));
       coverChildren.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,
@@ -311,7 +322,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
             new ImageRun({
               type: logo.type,
               data: logo.bytes,
-              transformation: { width: 130, height: 130 },
+              transformation: { width: logoW, height: logoH },
             }),
           ],
         })
@@ -359,7 +370,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     }
   }
 
-  const validAuthors = cover.authors.filter((a) => a.name.trim() || a.nim.trim());
+  const validAuthors = cover.authors.filter(
+    (a) => a.name.trim() || a.nim.trim()
+  );
   if (validAuthors.length > 0) {
     coverChildren.push(
       new Paragraph({
@@ -484,7 +497,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
         spacing: { after: 280, line: lineTwips },
         children: [
           new TextRun({
-            text: (frontMatter.kataPengantarTitle || "KATA PENGANTAR").toUpperCase(),
+            text: (
+              frontMatter.kataPengantarTitle || "KATA PENGANTAR"
+            ).toUpperCase(),
             bold: true,
             font: FONT_FAMILY,
             size: sizeHalfPt + 2,
@@ -494,10 +509,17 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     );
 
     frontChildren.push(
-      ...renderContentBlocksToDocx(frontMatter.kataPengantarBlocks, doc)
+      ...renderContentBlocksToDocx(
+        frontMatter.kataPengantarBlocks,
+        doc,
+        renderCtx
+      )
     );
 
-    if (frontMatter.signatureCityDate.trim() || frontMatter.signatureLabel.trim()) {
+    if (
+      frontMatter.signatureCityDate.trim() ||
+      frontMatter.signatureLabel.trim()
+    ) {
       frontChildren.push(
         new Paragraph({
           alignment: AlignmentType.RIGHT,
@@ -576,7 +598,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     });
   }
 
-  // --- SECTION 3+: CHAPTERS & BIBLIOGRAPHY (Arabic numerals 1, 2, ...) ---
+  // --- SECTION 3+: CHAPTERS & BIBLIOGRAPHY ---
   const buildChapterChildren = (
     chIndex: number,
     includePageBreakBeforeFirst: boolean
@@ -585,7 +607,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     const items: Array<Paragraph | Table> = [];
     const babLabel = formatChapterLabel(chIndex, formatConfig.chapterNumberType);
 
-    // Single Heading 1 with line break or clean spacing so Word TOC displays "BAB I PENDAHULUAN"
     items.push(
       new Paragraph({
         heading: HeadingLevel.HEADING_1,
@@ -610,7 +631,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       })
     );
 
-    items.push(...renderContentBlocksToDocx(ch.blocks, doc));
+    items.push(...renderContentBlocksToDocx(ch.blocks, doc, renderCtx));
 
     ch.sections.forEach((sec, secIdx) => {
       const prefix = formatSubSectionPrefix(
@@ -634,7 +655,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
         })
       );
 
-      items.push(...renderContentBlocksToDocx(sec.blocks, doc));
+      items.push(...renderContentBlocksToDocx(sec.blocks, doc, renderCtx));
 
       sec.children.forEach((subSec, subIdx) => {
         const subPrefix = formatSubSectionPrefix(
@@ -658,7 +679,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
             ],
           })
         );
-        items.push(...renderContentBlocksToDocx(subSec.blocks, doc));
+        items.push(...renderContentBlocksToDocx(subSec.blocks, doc, renderCtx));
       });
     });
 
@@ -689,7 +710,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     const entries = [...bibliography.items].filter((i) => i.text.trim());
     if (bibliography.autoSortAlphabetical) {
       entries.sort((a, b) =>
-        a.text.replace(/^\*+/, "").localeCompare(b.text.replace(/^\*+/, ""), "id")
+        a.text
+          .replace(/^\*+/, "")
+          .localeCompare(b.text.replace(/^\*+/, ""), "id")
       );
     }
 
@@ -709,9 +732,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   };
 
   if (formatConfig.pageNumberMode === "academic-standard") {
-    // Each Chapter & Bibliography gets its own Word Section with `titlePage: true`:
-    // -> First page of Chapter: page number centered at bottom
-    // -> Continuation pages: page number right-aligned at top
     chapters.forEach((_, chIdx) => {
       sections.push({
         properties: {
@@ -775,7 +795,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       });
     }
   } else {
-    // All body page numbers centered at bottom
     const bodyChildren: Array<Paragraph | Table> = [];
     chapters.forEach((_, chIdx) => {
       bodyChildren.push(...buildChapterChildren(chIdx, chIdx > 0));
@@ -829,10 +848,31 @@ export function buildDocxDocument(doc: PaperDocument): Document {
                 paragraph: {
                   indent: { left: cmToTwips(1.0), hanging: cmToTwips(0.6) },
                 },
-                run: {
-                  font: FONT_FAMILY,
-                  size: sizeHalfPt,
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
+              },
+            },
+            {
+              level: 1,
+              format: LevelFormat.LOWER_LETTER,
+              text: "%2.",
+              alignment: AlignmentType.START,
+              style: {
+                paragraph: {
+                  indent: { left: cmToTwips(1.75), hanging: cmToTwips(0.6) },
                 },
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
+              },
+            },
+            {
+              level: 2,
+              format: LevelFormat.LOWER_ROMAN,
+              text: "%3.",
+              alignment: AlignmentType.START,
+              style: {
+                paragraph: {
+                  indent: { left: cmToTwips(2.5), hanging: cmToTwips(0.6) },
+                },
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
               },
             },
           ],
@@ -849,10 +889,31 @@ export function buildDocxDocument(doc: PaperDocument): Document {
                 paragraph: {
                   indent: { left: cmToTwips(1.0), hanging: cmToTwips(0.6) },
                 },
-                run: {
-                  font: FONT_FAMILY,
-                  size: sizeHalfPt,
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
+              },
+            },
+            {
+              level: 1,
+              format: LevelFormat.BULLET,
+              text: "◦",
+              alignment: AlignmentType.START,
+              style: {
+                paragraph: {
+                  indent: { left: cmToTwips(1.75), hanging: cmToTwips(0.6) },
                 },
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
+              },
+            },
+            {
+              level: 2,
+              format: LevelFormat.BULLET,
+              text: "▪",
+              alignment: AlignmentType.START,
+              style: {
+                paragraph: {
+                  indent: { left: cmToTwips(2.5), hanging: cmToTwips(0.6) },
+                },
+                run: { font: FONT_FAMILY, size: sizeHalfPt },
               },
             },
           ],

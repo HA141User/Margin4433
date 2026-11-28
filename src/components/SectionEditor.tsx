@@ -12,11 +12,16 @@ import {
   EyeOff,
 } from "lucide-react";
 import { BlockListEditor } from "@/components/BlockListEditor";
+import { compressImageFileToDataUrl } from "@/lib/imageUtils";
 import {
   createId,
   formatChapterLabel,
   formatSubSectionPrefix,
 } from "@/lib/presets";
+import {
+  hasNonEmptyBlocks,
+  hasNonEmptySubSection,
+} from "@/lib/samplePaper";
 import { ChapterNode, PaperDocument, SubSectionNode } from "@/types/paper";
 
 export type SectionAnchorId =
@@ -61,20 +66,19 @@ export function SectionEditor({
     }
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onChangePaper({
-          ...paper,
-          cover: { ...paper.cover, logoDataUrl: reader.result },
-        });
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file) return;
+    try {
+      const compressedLogo = await compressImageFileToDataUrl(file, 600, 0.9);
+      onChangePaper({
+        ...paper,
+        cover: { ...paper.cover, logoDataUrl: compressedLogo },
+      });
+    } catch {
+      // Ignore canceled upload
+    }
   };
 
   const { cover, frontMatter, chapters, bibliography } = paper;
@@ -675,6 +679,17 @@ export function SectionEditor({
 
             const deleteChapter = () => {
               if (chapters.length <= 1) return;
+              const hasContent =
+                hasNonEmptyBlocks(chapter.blocks) ||
+                chapter.sections.some(hasNonEmptySubSection);
+              if (
+                hasContent &&
+                !window.confirm(
+                  `Hapus ${babLabel} (${chapter.title || "Tanpa Judul"}) beserta seluruh isinya?`
+                )
+              ) {
+                return;
+              }
               onChangePaper({
                 ...paper,
                 chapters: chapters.filter((_, i) => i !== chIdx),
@@ -828,14 +843,23 @@ export function SectionEditor({
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
+                              aria-label={`Hapus sub-bab ${sec.title}`}
+                              onClick={() => {
+                                if (
+                                  hasNonEmptySubSection(sec) &&
+                                  !window.confirm(
+                                    `Hapus sub-bab "${sec.title || prefix}" beserta isinya?`
+                                  )
+                                ) {
+                                  return;
+                                }
                                 updateChapter({
                                   ...chapter,
                                   sections: chapter.sections.filter(
                                     (_, i) => i !== secIdx
                                   ),
-                                })
-                              }
+                                });
+                              }}
                               className="rounded p-1 text-zinc-300 hover:text-red-600"
                               title="Hapus Sub-Bab"
                             >
@@ -904,14 +928,23 @@ export function SectionEditor({
                                     />
                                     <button
                                       type="button"
-                                      onClick={() =>
+                                      aria-label={`Hapus anak sub-bab ${sub.title}`}
+                                      onClick={() => {
+                                        if (
+                                          hasNonEmptySubSection(sub) &&
+                                          !window.confirm(
+                                            `Hapus anak sub-bab "${sub.title || subPrefix}" beserta isinya?`
+                                          )
+                                        ) {
+                                          return;
+                                        }
                                         updateSubSection(secIdx, {
                                           ...sec,
                                           children: sec.children.filter(
                                             (_, i) => i !== subIdx
                                           ),
-                                        })
-                                      }
+                                        });
+                                      }}
                                       className="opacity-0 group-hover:opacity-100 text-zinc-300 hover:text-red-600"
                                     >
                                       <Trash2 className="h-3 w-3" />
