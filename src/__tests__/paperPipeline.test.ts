@@ -312,4 +312,80 @@ Santoso, B. (2025). Metodologi Penulisan Ilmiah. Jakarta: Penerbit Kampus.`;
     expect(docxBytes.byteLength).toBeGreaterThan(2000);
     expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
   });
+
+  it("AUD-01/AUD-02: emits aligned TOC1-TOC3 right tab stops, outlineLvl on Headings, and no direct run formatting on DOCX headings", async () => {
+    const paper = createDefaultPaper();
+    // Default 4-4-3-3 margins on A4 (21cm): printable width = 14cm -> 7937 twips
+    const docxBytes = await generateDocxUint8Array(paper);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const stylesXml = (await zip.file("word/styles.xml")?.async("string")) || "";
+    const docXml = (await zip.file("word/document.xml")?.async("string")) || "";
+
+    // Verify Heading1-3 preserve outlineLevel
+    const h1Style = stylesXml.match(/<w:style[^>]*w:styleId="Heading1"[^>]*>.*?<\/w:style>/)?.[0] || "";
+    const h2Style = stylesXml.match(/<w:style[^>]*w:styleId="Heading2"[^>]*>.*?<\/w:style>/)?.[0] || "";
+    const h3Style = stylesXml.match(/<w:style[^>]*w:styleId="Heading3"[^>]*>.*?<\/w:style>/)?.[0] || "";
+    expect(h1Style).toContain('<w:outlineLvl w:val="0"/>');
+    expect(h2Style).toContain('<w:outlineLvl w:val="1"/>');
+    expect(h3Style).toContain('<w:outlineLvl w:val="2"/>');
+
+    // Verify TOC1, TOC2, TOC3 all share the exact same right dot-leader tab stop (7937 twips)
+    for (const tocId of ["TOC1", "TOC2", "TOC3"]) {
+      const tocStyle = stylesXml.match(new RegExp(`<w:style[^>]*w:styleId="${tocId}"[^>]*>.*?<\\/w:style>`))?.[0] || "";
+      expect(tocStyle).toContain('<w:tab w:val="right" w:pos="7937" w:leader="dot"/>');
+      expect(tocStyle).toContain('<w:jc w:val="left"/>');
+    }
+
+    // Verify Heading1 paragraphs in document.xml do NOT leak direct <w:sz> / <w:b> run overrides
+    const heading1Paras = Array.from(
+      docXml.matchAll(/<w:p><w:pPr><w:pStyle w:val="Heading1"\/>.*?<\/w:p>/g)
+    ).map((m) => m[0]);
+    expect(heading1Paras.length).toBeGreaterThanOrEqual(5);
+    for (const pXml of heading1Paras) {
+      expect(pXml).not.toContain("<w:sz ");
+      expect(pXml).not.toContain("<w:b/>");
+    }
+
+    // Verify dynamic tab stop adapts to 3-3-3-3 margins (15cm -> 8504 twips)
+    const paper3333 = createDefaultPaper();
+    paper3333.formatConfig.marginsCm = { left: 3, top: 3, right: 3, bottom: 3 };
+    const zip3333 = await JSZip.loadAsync(await generateDocxUint8Array(paper3333));
+    const styles3333 = (await zip3333.file("word/styles.xml")?.async("string")) || "";
+    expect(styles3333).toContain('<w:tab w:val="right" w:pos="8504" w:leader="dot"/>');
+  });
+
+  it("AUD-03: builds aligned 3-column dot-leader PDF TOC rows with bottom vertical alignment for wrapped titles", async () => {
+    const paper = createDefaultPaper();
+    paper.chapters[0].sections[0].title =
+      "Latar Belakang Permasalahan yang Sangat Panjang Sehingga Membungkus Menjadi Dua Baris pada Halaman A4";
+
+    const { pdfBytes, metrics } = await generatePdfWithMetrics(paper);
+    expect(pdfBytes.byteLength).toBeGreaterThan(10000);
+    expect(metrics.markerPages.get("MARKER_BIB")).toBeDefined();
+
+    const { docDefinition } = buildPdfDefinition(paper, metrics);
+    const contentArr = docDefinition.content as unknown as Array<
+      Record<string, unknown>
+    >;
+    const tocTables = contentArr.filter(
+      (node) =>
+        node &&
+        typeof node === "object" &&
+        "table" in node &&
+        Array.isArray((node.table as { widths?: unknown[] }).widths) &&
+        (node.table as { widths?: unknown[] }).widths?.[2] === 30
+    );
+
+    // KATA PENGANTAR + DAFTAR ISI + 3 BAB + 8 sub-bab + DAFTAR PUSTAKA = 14 entries
+    expect(tocTables.length).toBe(14);
+    const bibRow = tocTables[tocTables.length - 1].table as {
+      body: Array<Array<Record<string, unknown>>>;
+    };
+    expect(bibRow.body[0][0].text).toBe("DAFTAR PUSTAKA");
+    expect(bibRow.body[0][2].alignment).toBe("right");
+    expect(bibRow.body[0][2].verticalAlignment).toBe("bottom");
+    expect(bibRow.body[0][2].text).toBe(
+      formatLogicalPageNum(metrics.markerPages.get("MARKER_BIB"), metrics)
+    );
+  });
 });

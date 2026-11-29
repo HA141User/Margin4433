@@ -6,7 +6,9 @@ import {
   Header,
   HeadingLevel,
   ImageRun,
+  IParagraphStylePropertiesOptions,
   ISectionOptions,
+  LeaderType,
   LevelFormat,
   NumberFormat,
   Packer,
@@ -17,6 +19,8 @@ import {
   TableCell,
   TableOfContents,
   TableRow,
+  TabStopDefinition,
+  TabStopType,
   TextRun,
   WidthType,
 } from "docx";
@@ -244,6 +248,22 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     width: cmToTwips(21.0),
     height: cmToTwips(29.7),
   };
+
+  const contentWidthTwips =
+    pageSize.width - pageMargin.left - pageMargin.right;
+  const tocTabStops: TabStopDefinition[] = [
+    {
+      type: TabStopType.RIGHT,
+      position: contentWidthTwips,
+      leader: LeaderType.DOT,
+    },
+  ];
+  const makeTocParagraphStyle = (
+    opts: IParagraphStylePropertiesOptions & {
+      readonly tabStops: readonly TabStopDefinition[];
+    }
+  ): IParagraphStylePropertiesOptions =>
+    opts as IParagraphStylePropertiesOptions;
 
   const emptyHeader = new Header({ children: [] });
   const emptyFooter = new Footer({ children: [] });
@@ -501,9 +521,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
             text: (
               frontMatter.kataPengantarTitle || "KATA PENGANTAR"
             ).toUpperCase(),
-            bold: true,
-            font: FONT_FAMILY,
-            size: sizeHalfPt + 2,
           }),
         ],
       })
@@ -557,14 +574,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
         alignment: AlignmentType.CENTER,
         pageBreakBefore: frontMatter.includeKataPengantar,
         spacing: { after: 280, line: lineTwips },
-        children: [
-          new TextRun({
-            text: "DAFTAR ISI",
-            bold: true,
-            font: FONT_FAMILY,
-            size: sizeHalfPt + 2,
-          }),
-        ],
+        children: [new TextRun({ text: "DAFTAR ISI" })],
       })
     );
 
@@ -572,6 +582,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       new TableOfContents("Daftar Isi", {
         hyperlink: true,
         headingStyleRange: "1-3",
+        tabLeader: LeaderType.DOT,
       })
     );
   }
@@ -617,16 +628,10 @@ export function buildDocxDocument(doc: PaperDocument): Document {
         children: [
           new TextRun({
             text: babLabel,
-            bold: true,
-            font: FONT_FAMILY,
-            size: sizeHalfPt + 2,
           }),
           new TextRun({
             text: ch.title.toUpperCase(),
             break: 1,
-            bold: true,
-            font: FONT_FAMILY,
-            size: sizeHalfPt + 2,
           }),
         ],
       })
@@ -648,9 +653,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
           children: [
             new TextRun({
               text: `${prefix} ${sec.title}`,
-              bold: true,
-              font: FONT_FAMILY,
-              size: sizeHalfPt,
             }),
           ],
         })
@@ -673,9 +675,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
             children: [
               new TextRun({
                 text: `${subPrefix} ${subSec.title}`,
-                bold: true,
-                font: FONT_FAMILY,
-                size: sizeHalfPt,
               }),
             ],
           })
@@ -700,9 +699,6 @@ export function buildDocxDocument(doc: PaperDocument): Document {
         children: [
           new TextRun({
             text: (bibliography.title || "DAFTAR PUSTAKA").toUpperCase(),
-            bold: true,
-            font: FONT_FAMILY,
-            size: sizeHalfPt + 2,
           }),
         ],
       })
@@ -938,6 +934,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
           basedOn: "Normal",
           next: "Normal",
           quickFormat: true,
+          paragraph: {
+            outlineLevel: 0,
+          },
           run: {
             font: FONT_FAMILY,
             size: sizeHalfPt + 2,
@@ -951,6 +950,9 @@ export function buildDocxDocument(doc: PaperDocument): Document {
           basedOn: "Normal",
           next: "Normal",
           quickFormat: true,
+          paragraph: {
+            outlineLevel: 1,
+          },
           run: {
             font: FONT_FAMILY,
             size: sizeHalfPt,
@@ -964,10 +966,66 @@ export function buildDocxDocument(doc: PaperDocument): Document {
           basedOn: "Normal",
           next: "Normal",
           quickFormat: true,
+          paragraph: {
+            outlineLevel: 2,
+          },
           run: {
             font: FONT_FAMILY,
             size: sizeHalfPt,
             bold: true,
+            color: "000000",
+          },
+        },
+        {
+          id: "TOC1",
+          name: "toc 1",
+          basedOn: "Normal",
+          next: "Normal",
+          paragraph: makeTocParagraphStyle({
+            alignment: AlignmentType.LEFT,
+            spacing: { before: 60, after: 60, line: 276 },
+            tabStops: tocTabStops,
+          }),
+          run: {
+            font: FONT_FAMILY,
+            size: sizeHalfPt,
+            bold: true,
+            color: "000000",
+          },
+        },
+        {
+          id: "TOC2",
+          name: "toc 2",
+          basedOn: "Normal",
+          next: "Normal",
+          paragraph: makeTocParagraphStyle({
+            alignment: AlignmentType.LEFT,
+            indent: { left: cmToTwips(0.6) },
+            spacing: { before: 20, after: 40, line: 276 },
+            tabStops: tocTabStops,
+          }),
+          run: {
+            font: FONT_FAMILY,
+            size: sizeHalfPt,
+            bold: false,
+            color: "000000",
+          },
+        },
+        {
+          id: "TOC3",
+          name: "toc 3",
+          basedOn: "Normal",
+          next: "Normal",
+          paragraph: makeTocParagraphStyle({
+            alignment: AlignmentType.LEFT,
+            indent: { left: cmToTwips(1.2) },
+            spacing: { before: 20, after: 40, line: 276 },
+            tabStops: tocTabStops,
+          }),
+          run: {
+            font: FONT_FAMILY,
+            size: sizeHalfPt,
+            bold: false,
             color: "000000",
           },
         },

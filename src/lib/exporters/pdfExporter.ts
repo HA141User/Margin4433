@@ -494,7 +494,7 @@ export function buildPdfDefinition(
       margin: [0, 0, 0, 18],
     });
 
-    const tocRows: Content[][] = tocRecords.map((rec) => {
+    for (const rec of tocRecords) {
       const pageStr = passMetrics
         ? formatLogicalPageNum(
             passMetrics.markerPages.get(rec.markerId),
@@ -502,32 +502,40 @@ export function buildPdfDefinition(
           )
         : "1";
       const leftPad = rec.level === 1 ? 0 : rec.level === 2 ? 14 : 28;
-      return [
-        {
-          text: rec.label,
-          bold: rec.level === 1,
-          margin: [leftPad, 2, 6, 2],
-        },
-        {
-          text: pageStr,
-          bold: rec.level === 1,
-          alignment: "right",
-          margin: [6, 2, 0, 2],
-        },
-      ];
-    });
-
-    if (tocRows.length > 0) {
       content.push({
+        margin: [leftPad, rec.level === 1 ? 4 : 1.5, 0, 1.5],
         table: {
-          widths: ["*", 36],
-          body: tocRows,
+          widths: ["auto", "*", 30],
+          body: [
+            [
+              {
+                text: rec.label,
+                bold: rec.level === 1,
+                border: [false, false, false, false],
+              },
+              {
+                text: "",
+                border: [false, false, false, true],
+              },
+              {
+                text: pageStr,
+                bold: rec.level === 1,
+                alignment: "right",
+                verticalAlignment: "bottom",
+                border: [false, false, false, false],
+              },
+            ],
+          ],
         },
         layout: {
-          hLineWidth: () => 0.25,
+          hLineWidth: (i) => (i === 1 ? 0.75 : 0),
           vLineWidth: () => 0,
-          hLineColor: () => "#E5E7EB",
-          hLineStyle: () => ({ dash: { length: 2, space: 2 } }),
+          hLineColor: () => "#444444",
+          hLineStyle: () => ({ dash: { length: 1, space: 2.5 } }),
+          paddingLeft: (i) => (i === 0 ? 0 : 4),
+          paddingRight: (i) => (i === 2 ? 0 : 4),
+          paddingTop: () => 0,
+          paddingBottom: () => 2,
         },
       });
     }
@@ -744,10 +752,24 @@ export async function generatePdfWithMetrics(
 
   // Pass 2: Render final PDF with accurate TOC page numbers & Roman/Arabic headers/footers
   const pass2 = buildPdfDefinition(doc, pass1.collectedMetrics);
-  const buf = await pm.createPdf(pass2.docDefinition).getBuffer();
+  let buf = await pm.createPdf(pass2.docDefinition).getBuffer();
+  let finalMetrics = pass1.collectedMetrics;
+
+  // Guard: if Pass 2 shifted pagination (e.g. multi-page TOC growth), run a stabilizing Pass 3
+  if (
+    pass2.collectedMetrics.bodyStartPage !==
+      pass1.collectedMetrics.bodyStartPage ||
+    pass2.collectedMetrics.markerPages.get("MARKER_BIB") !==
+      pass1.collectedMetrics.markerPages.get("MARKER_BIB")
+  ) {
+    const pass3 = buildPdfDefinition(doc, pass2.collectedMetrics);
+    buf = await pm.createPdf(pass3.docDefinition).getBuffer();
+    finalMetrics = pass2.collectedMetrics;
+  }
+
   return {
     pdfBytes: new Uint8Array(buf),
-    metrics: pass1.collectedMetrics,
+    metrics: finalMetrics,
   };
 }
 

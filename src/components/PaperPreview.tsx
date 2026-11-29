@@ -288,9 +288,11 @@ function A4Sheet({
           <div
             style={{
               bottom: `${Math.max(1.2, marginsCm.bottom - 1.2)}cm`,
+              left: `${marginsCm.left}cm`,
+              right: `${marginsCm.right}cm`,
               fontSize: `${fontSizePt}pt`,
             }}
-            className="absolute inset-x-0 text-center"
+            className="absolute text-center"
           >
             {pageNumberBottomCenter}
           </div>
@@ -636,9 +638,11 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                   );
                 })}
 
-                {bibliography.includeDaftarPustaka && (
+                {bibliography.includeDaftarPustaka && sortedBib.length > 0 && (
                   <div className="flex items-baseline justify-between pt-1 font-bold">
-                    <span>DAFTAR PUSTAKA</span>
+                    <span>
+                      {(bibliography.title || "DAFTAR PUSTAKA").toUpperCase()}
+                    </span>
                     <span className="mx-2 flex-1 border-b border-dotted border-zinc-400" />
                     <span className="text-zinc-500">~{chapters.length + 1}</span>
                   </div>
@@ -741,7 +745,16 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
               anchorId="daftar-pustaka"
               isActive={activeAnchor === "daftar-pustaka"}
               showGuides={showGuides}
-              sheetMeta="DAFTAR PUSTAKA"
+              sheetMeta={`DAFTAR PUSTAKA — AWAL DI TENGAH BAWAH${
+                formatConfig.pageNumberMode === "academic-standard"
+                  ? " · LANJUTAN DI KANAN ATAS"
+                  : ""
+              }`}
+              pageNumberTopRightHint={
+                formatConfig.pageNumberMode === "academic-standard"
+                  ? "[Lanjutan: Kanan Atas]"
+                  : undefined
+              }
               pageNumberBottomCenter={String(chapters.length + 1)}
             >
               <div className="mb-6 text-center text-[13pt] font-bold uppercase">
