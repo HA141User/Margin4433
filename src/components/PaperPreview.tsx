@@ -9,6 +9,7 @@ import {
   formatChapterLabel,
   formatSubSectionPrefix,
   parseInlineRuns,
+  sortBibliographyItems,
   toRoman,
 } from "@/lib/presets";
 import { ContentBlock, PaperDocument } from "@/types/paper";
@@ -331,14 +332,10 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
     ? toRoman(romanCounter++, true)
     : null;
 
-  const sortedBib = [...bibliography.items].filter((i) => i.text.trim());
-  if (bibliography.autoSortAlphabetical) {
-    sortedBib.sort((a, b) =>
-      a.text
-        .replace(/^\*+/, "")
-        .localeCompare(b.text.replace(/^\*+/, ""), "id")
-    );
-  }
+  const sortedBib = sortBibliographyItems(
+    bibliography.items,
+    bibliography.autoSortAlphabetical
+  );
 
   const totalSections =
     1 +
@@ -479,12 +476,18 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                   <div>
                     <div className="mb-2 font-bold">Disusun Oleh:</div>
                     <div className="mx-auto max-w-xs space-y-1">
-                      {validAuthors.map((a) => (
-                        <div key={a.id} className="flex justify-between gap-4">
-                          <span>{a.name || "-"}</span>
-                          <span>{a.nim ? `(${a.nim})` : ""}</span>
-                        </div>
-                      ))}
+                      {validAuthors.map((a) => {
+                        const cleanName = parseInlineRuns(a.name || "")
+                          .map((r) => r.text)
+                          .join("")
+                          .trim();
+                        return (
+                          <div key={a.id} className="flex justify-between gap-4">
+                            <span>{cleanName || "-"}</span>
+                            <span>{a.nim ? `(${a.nim})` : ""}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ) : (
@@ -771,7 +774,7 @@ export function PaperPreview({ paper, activeAnchor }: PaperPreviewProps) {
                       style={{
                         paddingLeft: "1.27cm",
                         textIndent: "-1.27cm",
-                        textAlign: "justify",
+                        textAlign: "left",
                         lineHeight: 1.25,
                       }}
                     >

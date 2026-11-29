@@ -1,6 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import fs from "fs";
-import path from "path";
+import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import {
   SAMPLE_MESSY_RAW_TEXT,
@@ -9,28 +7,21 @@ import {
   isPaperSubstantiallyEmpty,
   sanitizeLoadedPaper,
 } from "@/lib/samplePaper";
-import { computeListMarkers, createId, parseInlineRuns } from "@/lib/presets";
-import { parseRawTextToPaper } from "@/lib/parser/textClassifier";
+import {
+  computeListMarkers,
+  createId,
+  parseInlineRuns,
+  sortBibliographyItems,
+} from "@/lib/presets";
+import {
+  classifyBlocksToPaper,
+  formatSignatureCityDate,
+  normalizeAcademicPunctuation,
+  parseRawTextToPaper,
+  toAcademicTitleCase,
+} from "@/lib/parser/textClassifier";
 import { parseDocxBufferToPaper } from "@/lib/parser/docxImporter";
 import { generateDocxUint8Array } from "@/lib/exporters/docxExporter";
-import {
-  buildPdfDefinition,
-  formatLogicalPageNum,
-  generatePdfWithMetrics,
-} from "@/lib/exporters/pdfExporter";
-
-beforeAll(() => {
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const urlStr = typeof input === "string" ? input : input.toString();
-    if (urlStr.startsWith("/fonts/")) {
-      const filePath = path.join(process.cwd(), "public", urlStr);
-      const buf = fs.readFileSync(filePath);
-      return new Response(buf, { status: 200 });
-    }
-    return originalFetch(input, init);
-  });
-});
 
 /** Creates a minimal valid PNG header data URL with arbitrary width & height for testing */
 function makeSyntheticPngDataUrl(width: number, height: number): string {
@@ -141,54 +132,28 @@ Santoso, B. (2025). Metodologi Penulisan Ilmiah. Jakarta: Penerbit Kampus.`;
     ]);
   });
 
-  it("BUG-01: accurately records Roman & Arabic page numbers in 2-pass PDF TOC, headers, and footers", async () => {
+  it("BUG-01: configures multi-section OOXML Roman & Arabic page numbering with titlePg in DOCX", async () => {
     const paper = createDefaultPaper();
-    // Add long paragraphs in BAB I so BAB I spans >1 page to verify continuation top-right header too
-    for (let i = 0; i < 14; i++) {
-      paper.chapters[0].sections[0].blocks.push({
-        id: createId("p"),
-        type: "paragraph",
-        text: "Paragraf tambahan panjang untuk memastikan bab pertama melintasi lebih dari satu halaman fisik sehingga posisi nomor halaman kanan atas pada halaman kelanjutan bab ikut teruji secara menyeluruh dalam pipeline PDF.",
-        indent: true,
-      });
-    }
+    const docxBytes = await generateDocxUint8Array(paper);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const docXml = (await zip.file("word/document.xml")?.async("string")) || "";
 
-    const { pdfBytes, metrics } = await generatePdfWithMetrics(paper);
-    expect(pdfBytes.byteLength).toBeGreaterThan(10000);
-    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
+    const sectPrs = Array.from(
+      docXml.matchAll(/<w:sectPr>.*?<\/w:sectPr>/g)
+    ).map((m) => m[0]);
 
-    // Verify Pass-1 captured every top-level marker (none skipped by pageBreak)
-    expect(metrics.frontStartPage).toBe(2);
-    expect(metrics.markerPages.get("MARKER_KP")).toBe(2);
-    expect(metrics.markerPages.get("MARKER_DI")).toBe(3);
-    expect(metrics.bodyStartPage).toBe(4);
-    expect(metrics.markerPages.get("MARKER_CH_0")).toBe(4);
-    expect(metrics.markerPages.get("MARKER_CH_1")).toBeGreaterThan(4);
-    expect(metrics.markerPages.get("MARKER_BIB")).toBeDefined();
-
-    // Verify logical page strings for TOC
-    expect(formatLogicalPageNum(metrics.markerPages.get("MARKER_KP"), metrics)).toBe("i");
-    expect(formatLogicalPageNum(metrics.markerPages.get("MARKER_DI"), metrics)).toBe("ii");
-    expect(formatLogicalPageNum(metrics.markerPages.get("MARKER_CH_0"), metrics)).toBe("1");
-
-    // Verify Pass-2 header/footer callbacks return exact Roman & Arabic strings
-    const pass2 = buildPdfDefinition(paper, metrics);
-    const footerFn = pass2.docDefinition.footer as (
-      currentPage: number,
-      pageCount: number
-    ) => { text?: string };
-    const headerFn = pass2.docDefinition.header as (
-      currentPage: number,
-      pageCount: number
-    ) => { text?: string };
-
-    expect(footerFn(1, 10).text).toBe(""); // Cover: no page number
-    expect(footerFn(2, 10).text).toBe("i"); // Kata Pengantar: i
-    expect(footerFn(3, 10).text).toBe("ii"); // Daftar Isi: ii
-    expect(footerFn(4, 10).text).toBe("1"); // BAB I start: bottom-center 1
-    expect(headerFn(4, 10).text).toBe(""); // BAB I start: top-right empty
-    expect(headerFn(5, 10).text).toBe("2"); // BAB I continuation: top-right 2
-    expect(footerFn(5, 10).text).toBe(""); // BAB I continuation: bottom empty
+    // Cover + Front Matter + 3 Chapters + Bibliography = 6 OOXML sections
+    expect(sectPrs).toHaveLength(6);
+    // Section 1 (Cover): no page numbering start
+    expect(sectPrs[0]).not.toContain("lowerRoman");
+    // Section 2 (Front Matter): lowerRoman starting at 1
+    expect(sectPrs[1]).toContain('<w:pgNumType w:start="1" w:fmt="lowerRoman"/>');
+    // Section 3 (BAB I): decimal starting at 1 + titlePg (Different First Page)
+    expect(sectPrs[2]).toContain('<w:pgNumType w:start="1" w:fmt="decimal"/>');
+    expect(sectPrs[2]).toContain("<w:titlePg/>");
+    // Section 6 (Daftar Pustaka): continues decimal + titlePg
+    expect(sectPrs[5]).toContain('<w:pgNumType w:fmt="decimal"/>');
+    expect(sectPrs[5]).toContain("<w:titlePg/>");
   });
 
   it("BUG-02, BUG-03 & Multi-level Lists: restarts ordered list numbering, preserves image/logo aspect ratio, and emits nested ilvl in DOCX", async () => {
@@ -304,13 +269,10 @@ Santoso, B. (2025). Metodologi Penulisan Ilmiah. Jakarta: Penerbit Kampus.`;
     expect(markers).toEqual(["1.", "a.", "b.", "i.", "2."]);
   });
 
-  it("cleanly exports a blank skeleton paper to both .docx and .pdf without errors", async () => {
+  it("cleanly exports a blank skeleton paper to .docx without errors", async () => {
     const blank = createBlankPaper();
     const docxBytes = await generateDocxUint8Array(blank);
-    const { pdfBytes } = await generatePdfWithMetrics(blank);
-
     expect(docxBytes.byteLength).toBeGreaterThan(2000);
-    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
   });
 
   it("AUD-01/AUD-02: emits aligned TOC1-TOC3 right tab stops, outlineLvl on Headings, and no direct run formatting on DOCX headings", async () => {
@@ -354,38 +316,242 @@ Santoso, B. (2025). Metodologi Penulisan Ilmiah. Jakarta: Penerbit Kampus.`;
     expect(styles3333).toContain('<w:tab w:val="right" w:pos="8504" w:leader="dot"/>');
   });
 
-  it("AUD-03: builds aligned 3-column dot-leader PDF TOC rows with bottom vertical alignment for wrapped titles", async () => {
-    const paper = createDefaultPaper();
-    paper.chapters[0].sections[0].title =
-      "Latar Belakang Permasalahan yang Sangat Panjang Sehingga Membungkus Menjadi Dua Baris pada Halaman A4";
+  it("AUD-04/05/06/07: cleanly normalizes makalah_acak_testing.docx blocks (italic author, manual mixed lists, Title Case sub-bab, PUEBI spacing)", () => {
+    // Simulates the exact RawInputBlock[] produced by mammoth from makalah_acak_testing.docx
+    const simulatedDocxBlocks = [
+      { kind: "paragraph" as const, text: "makalah" },
+      {
+        kind: "paragraph" as const,
+        text: "DAMPAK PENGGUNAAN KECERDASAN BUATAN (AI) DALAM DUNIA PENDIDIKAN TINGGI",
+      },
+      { kind: "paragraph" as const, text: "Disusun Oleh :" },
+      { kind: "paragraph" as const, text: "Budi Santoso (202401001)" },
+      { kind: "paragraph" as const, text: "*siti aminah ( 202401002 )*" },
+      { kind: "paragraph" as const, text: "Andi Pratama (202401003)" },
+      { kind: "paragraph" as const, text: "JURUSAN TEKNIK INFORMATIKA" },
+      { kind: "paragraph" as const, text: "fakultas ilmu komputer" },
+      { kind: "paragraph" as const, text: "UNIVERSITAS NUSANTARA" },
+      { kind: "paragraph" as const, text: "2026" },
+      { kind: "paragraph" as const, text: "kata pengantar" },
+      {
+        kind: "paragraph" as const,
+        text: "Puji syukur kami panjatkan kehadirat Tuhan Yang Maha Esa karena atas rahmat-Nya makalah ini dapat diselesaikan dengan baik.Makalah ini disusun untuk memenuhi tugas mata kuliah Pengantar Teknologi Informasi.   Kami menyadari bahwa makalah ini masih jauh dari kata sempurna , oleh karena itu kritik dan saran yang membangun sangat kami harapkan.",
+      },
+      { kind: "paragraph" as const, text: "bab 1" },
+      { kind: "paragraph" as const, text: "PENDAHULUAN" },
+      { kind: "paragraph" as const, text: "1.1 latar belakang" },
+      {
+        kind: "paragraph" as const,
+        text: "Perkembangan teknologi informasi saat ini berlangsung sangat cepat.Salah satu teknologi yang sedang berkembang pesat adalah Kecerdasan Buatan atau Artificial Intelligence (AI).",
+      },
+      { kind: "paragraph" as const, text: "1.2.  Rumusan Masalah" },
+      {
+        kind: "paragraph" as const,
+        text: "Berdasarkan latar belakang diatas, maka rumusan masalah dalam makalah ini adalah:",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "1. Apa yang dimaksud dengan Kecerdasan Buatan (AI)?",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "2) Bagaimana dampak positif penggunaan AI bagi mahasiswa ?",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "- Apa saja tantangan etika yang muncul akibat penggunaan AI di kampus?",
+      },
+      { kind: "paragraph" as const, text: "1.3 tujuan penulisan" },
+      {
+        kind: "paragraph" as const,
+        text: "a. Untuk mengetahui definisi dasar dari kecerdasan buatan.",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "b. untuk menganalisis manfaat AI dalam proses pembelajaran.",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "c.  Untuk mengidentifikasi risiko serta batasan etika penggunaan AI.",
+      },
+      { kind: "paragraph" as const, text: "BAB II PEMBAHASAN" },
+      { kind: "paragraph" as const, text: "2.1 Pengertian Kecerdasan Buatan" },
+      {
+        kind: "paragraph" as const,
+        text: "Kecerdasan buatan adalah simulasi kecerdasan manusia.Menurut Russell dan Norvig (2021) , AI berfokus pada agen rasional.",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "A. Dampak Positif AI di Pendidikan Tinggi",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "* Personalisasi Pembelajaran: AI menyesuaikan materi.",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "- Efisiensi Riset : Membantu merangkum jurnal ilmiah.",
+      },
+      {
+        kind: "paragraph" as const,
+        text: "•   Asisten Penulisan: Membantu memeriksa tata bahasa.",
+      },
+      { kind: "paragraph" as const, text: "bab III" },
+      { kind: "paragraph" as const, text: "penutup" },
+      { kind: "paragraph" as const, text: "3.1 kesimpulan" },
+      { kind: "paragraph" as const, text: "Kesimpulan makalah ini." },
+    ];
 
-    const { pdfBytes, metrics } = await generatePdfWithMetrics(paper);
-    expect(pdfBytes.byteLength).toBeGreaterThan(10000);
-    expect(metrics.markerPages.get("MARKER_BIB")).toBeDefined();
+    const { paper } = classifyBlocksToPaper(simulatedDocxBlocks);
 
-    const { docDefinition } = buildPdfDefinition(paper, metrics);
-    const contentArr = docDefinition.content as unknown as Array<
-      Record<string, unknown>
-    >;
-    const tocTables = contentArr.filter(
-      (node) =>
-        node &&
-        typeof node === "object" &&
-        "table" in node &&
-        Array.isArray((node.table as { widths?: unknown[] }).widths) &&
-        (node.table as { widths?: unknown[] }).widths?.[2] === 30
+    // 1. AUD-04: Italic author parsed into clean Title Case name + NIM without raw asterisks
+    expect(paper.cover.authors.map((a) => ({ name: a.name, nim: a.nim }))).toEqual([
+      { name: "Budi Santoso", nim: "202401001" },
+      { name: "Siti Aminah", nim: "202401002" },
+      { name: "Andi Pratama", nim: "202401003" },
+    ]);
+
+    // 2. AUD-06: Sub-section titles normalized to Indonesian Title Case
+    expect(paper.chapters[0].sections.map((s) => s.title)).toEqual([
+      "Latar Belakang",
+      "Rumusan Masalah",
+      "Tujuan Penulisan",
+    ]);
+    expect(paper.chapters[1].sections.map((s) => s.title)).toEqual([
+      "Pengertian Kecerdasan Buatan",
+      "Dampak Positif AI di Pendidikan Tinggi",
+    ]);
+    expect(paper.chapters[2].sections.map((s) => s.title)).toEqual([
+      "Kesimpulan",
+    ]);
+
+    // 3. AUD-05: Mixed manual lists in .docx converted into structured ListBlocks
+    const rumusanList = paper.chapters[0].sections[1].blocks[1];
+    expect(rumusanList.type).toBe("list");
+    if (rumusanList.type === "list") {
+      expect(rumusanList.ordered).toBe(true);
+      expect(rumusanList.items).toEqual([
+        "Apa yang dimaksud dengan Kecerdasan Buatan (AI)?",
+        "Bagaimana dampak positif penggunaan AI bagi mahasiswa?",
+        "Apa saja tantangan etika yang muncul akibat penggunaan AI di kampus?",
+      ]);
+    }
+
+    const tujuanList = paper.chapters[0].sections[2].blocks[0];
+    expect(tujuanList.type).toBe("list");
+    if (tujuanList.type === "list") {
+      expect(tujuanList.ordered).toBe(true);
+      expect(tujuanList.items[1]).toBe(
+        "Untuk menganalisis manfaat AI dalam proses pembelajaran."
+      );
+    }
+
+    const dampakList = paper.chapters[1].sections[1].blocks[0];
+    expect(dampakList.type).toBe("list");
+    if (dampakList.type === "list") {
+      expect(dampakList.ordered).toBe(false);
+      expect(dampakList.items[1]).toBe(
+        "Efisiensi Riset: Membantu merangkum jurnal ilmiah."
+      );
+    }
+
+    // 4. AUD-07: PUEBI punctuation spacing fixed cleanly
+    const kpPara = paper.frontMatter.kataPengantarBlocks[0];
+    expect(kpPara.type === "paragraph" && kpPara.text).toContain(
+      "dengan baik. Makalah ini"
+    );
+    expect(kpPara.type === "paragraph" && kpPara.text).toContain(
+      "kata sempurna, oleh"
+    );
+    const bab2Para = paper.chapters[1].sections[0].blocks[0];
+    expect(bab2Para.type === "paragraph" && bab2Para.text).toBe(
+      "Kecerdasan buatan adalah simulasi kecerdasan manusia. Menurut Russell dan Norvig (2021), AI berfokus pada agen rasional."
+    );
+  });
+
+  it("Safety Guards: protects degrees, URLs, emails, tech identifiers, ratios, and dense covers against over-correction or overflow", async () => {
+    // 1. PUEBI normalizer never corrupts academic degrees, URLs, emails, versions, ratios, or decimals
+    const tricky =
+      "Menurut Dr. Budi Santoso, S.Kom., M.Kom., Ph.D. ( 2024 ) , aplikasi berbasis Next.js v16.4 dengan rasio 1 : 2 dan nilai 3,14 diunduh dari https://www.unesco.org/en/digital-education/artificial-intelligence atau info@kampus.ac.id pada file makalah.docx.Namun,hasilnya tetap presisi.";
+    expect(normalizeAcademicPunctuation(tricky)).toBe(
+      "Menurut Dr. Budi Santoso, S.Kom., M.Kom., Ph.D. (2024), aplikasi berbasis Next.js v16.4 dengan rasio 1 : 2 dan nilai 3,14 diunduh dari https://www.unesco.org/en/digital-education/artificial-intelligence atau info@kampus.ac.id pada file makalah.docx. Namun, hasilnya tetap presisi."
     );
 
-    // KATA PENGANTAR + DAFTAR ISI + 3 BAB + 8 sub-bab + DAFTAR PUSTAKA = 14 entries
-    expect(tocTables.length).toBe(14);
-    const bibRow = tocTables[tocTables.length - 1].table as {
-      body: Array<Array<Record<string, unknown>>>;
-    };
-    expect(bibRow.body[0][0].text).toBe("DAFTAR PUSTAKA");
-    expect(bibRow.body[0][2].alignment).toBe("right");
-    expect(bibRow.body[0][2].verticalAlignment).toBe("bottom");
-    expect(bibRow.body[0][2].text).toBe(
-      formatLogicalPageNum(metrics.markerPages.get("MARKER_BIB"), metrics)
+    // 2. Title Case preserves technical casing (MySQL, Next.js, iOS, IoT, e-Learning) & tames ALL-CAPS
+    expect(
+      toAcademicTitleCase("implementasi MySQL dan Next.js pada perangkat iOS")
+    ).toBe("Implementasi MySQL dan Next.js pada Perangkat iOS");
+    expect(
+      toAcademicTitleCase("PEMANFAATAN AI DAN IOT DI SEKTOR UMKM")
+    ).toBe("Pemanfaatan AI dan IoT di Sektor UMKM");
+    expect(toAcademicTitleCase("strategi e-learning di kampus")).toBe(
+      "Strategi e-Learning di Kampus"
     );
+
+    // 3. Adaptive DOCX Cover Page handles both normal and dense covers (logo + 8 authors) cleanly
+    const normalPaper = createDefaultPaper();
+    const normalDocx = await generateDocxUint8Array(normalPaper);
+    expect(normalDocx.byteLength).toBeGreaterThan(5000);
+
+    const densePaper = createDefaultPaper();
+    densePaper.cover.logoDataUrl = makeSyntheticPngDataUrl(300, 300);
+    densePaper.cover.authors = Array.from({ length: 8 }, (_, idx) => ({
+      id: `a_${idx}`,
+      name: `Mahasiswa Anggota Kelompok ${idx + 1}`,
+      nim: `20240100${idx + 1}`,
+    }));
+    const denseDocx = await generateDocxUint8Array(densePaper);
+    expect(denseDocx.byteLength).toBeGreaterThan(5000);
+  });
+
+  it("AUD-08/AUD-09: normalizes messy bibliography entries conservatively, sorts raw URLs last, left-aligns DOCX bibliography, and avoids fake Jakarta fallback", async () => {
+    const raw = `MAKALAH
+DAMPAK PENGGUNAAN KECERDASAN BUATAN (AI) DALAM DUNIA PENDIDIKAN TINGGI
+Disusun Oleh:
+Budi Santoso (202401001)
+UNIVERSITAS NUSANTARA
+2026
+
+Kata Pengantar
+Puji syukur kami panjatkan kehadirat Tuhan Yang Maha Esa.
+
+BAB I PENDAHULUAN
+1.1 latar belakang
+Paragraf isi.
+
+DAFTAR PUSTAKA
+Russell, S., & Norvig, P. (2021). Artificial Intelligence: A Modern Approach (4th ed.). Pearson.
+https://www.unesco.org/en/digital-education/artificial-intelligence diakses pada 10 november 2026
+Setiawan, A. 2023. Transformasi Pendidikan di Era AI. jakarta: penerbit edukasi nusantara.
+wijaya, r., & lestari, d. (2024). etika penggunaan generative ai di perguruan tinggi. jurnal teknologi pendidikan, 12(2), 45-58.`;
+
+    const { paper, report } = parseRawTextToPaper(raw);
+
+    // AUD-09: No fake "Jakarta, 2026" when city is absent on Cover
+    expect(paper.cover.city).toBe("");
+    expect(paper.frontMatter.signatureCityDate).toBe("2026");
+    expect(formatSignatureCityDate("NUSANTARA", "2026")).toBe("Nusantara, 2026");
+    expect(report.warnings.some((w) => w.includes("Kota penyusunan"))).toBe(true);
+    expect(report.warnings.some((w) => w.includes("URL mentah"))).toBe(true);
+
+    // AUD-08: Conservative normalization & sorting (author citations A-Z first, raw URLs last)
+    const sorted = sortBibliographyItems(paper.bibliography.items, true).map(
+      (i) => i.text
+    );
+    expect(sorted).toEqual([
+      "Russell, S., & Norvig, P. (2021). Artificial Intelligence: A Modern Approach (4th ed.). Pearson.",
+      "Setiawan, A. (2023). Transformasi Pendidikan di Era AI. Jakarta: Penerbit Edukasi Nusantara.",
+      "Wijaya, R., & Lestari, D. (2024). Etika Penggunaan Generative AI di Perguruan Tinggi. Jurnal Teknologi Pendidikan, 12(2), 45-58.",
+      "https://www.unesco.org/en/digital-education/artificial-intelligence diakses pada 10 November 2026",
+    ]);
+
+    // Verify DOCX bibliography paragraphs use left alignment (prevents stretched URL gaps)
+    const docxBytes = await generateDocxUint8Array(paper);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const docXml = (await zip.file("word/document.xml")?.async("string")) || "";
+    const bibIdx = docXml.lastIndexOf("DAFTAR PUSTAKA");
+    const bibSectionXml = docXml.slice(bibIdx);
+    expect(bibSectionXml).toContain('<w:jc w:val="left"/>');
+    expect(bibSectionXml).not.toContain('<w:jc w:val="both"/>');
   });
 });

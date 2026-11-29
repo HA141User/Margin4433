@@ -14,6 +14,11 @@ import {
 import { BlockListEditor } from "@/components/BlockListEditor";
 import { compressImageFileToDataUrl } from "@/lib/imageUtils";
 import {
+  formatSignatureCityDate,
+  normalizeBibliographyEntry,
+  toAcademicTitleCase,
+} from "@/lib/parser/textClassifier";
+import {
   createId,
   formatChapterLabel,
   formatSubSectionPrefix,
@@ -82,8 +87,50 @@ export function SectionEditor({
   };
 
   const { cover, frontMatter, chapters, bibliography } = paper;
-  const updateCover = (patch: Partial<typeof cover>) =>
-    onChangePaper({ ...paper, cover: { ...cover, ...patch } });
+  const updateCover = (patch: Partial<typeof cover>) => {
+    const nextCover = { ...cover, ...patch };
+    let nextFrontMatter = frontMatter;
+
+    if (patch.city !== undefined || patch.year !== undefined) {
+      const currentSig = frontMatter.signatureCityDate.trim();
+      const prevAutoSig = formatSignatureCityDate(cover.city, cover.year);
+      const legacyJakartaSig = `Jakarta, ${cover.year.trim()}`;
+
+      if (
+        !currentSig ||
+        currentSig === prevAutoSig ||
+        currentSig === cover.year.trim() ||
+        (!cover.city.trim() && currentSig === legacyJakartaSig)
+      ) {
+        nextFrontMatter = {
+          ...frontMatter,
+          signatureCityDate: formatSignatureCityDate(
+            nextCover.city,
+            nextCover.year
+          ),
+        };
+      } else if (patch.city !== undefined && currentSig.includes(",")) {
+        const [sigCity, ...restDate] = currentSig.split(",");
+        if (
+          sigCity.trim().toLowerCase() === cover.city.trim().toLowerCase() &&
+          nextCover.city.trim()
+        ) {
+          nextFrontMatter = {
+            ...frontMatter,
+            signatureCityDate: `${toAcademicTitleCase(
+              nextCover.city
+            )}, ${restDate.join(",").trim()}`,
+          };
+        }
+      }
+    }
+
+    onChangePaper({
+      ...paper,
+      cover: nextCover,
+      frontMatter: nextFrontMatter,
+    });
+  };
 
   const addChapter = () => {
     const newCh: ChapterNode = {
@@ -108,16 +155,19 @@ export function SectionEditor({
   const handleAddBulkRefs = () => {
     const lines = bulkRefsText
       .split("\n")
-      .map((l) => l.replace(/^(?:\[\d+\]|\d+[.)]|[-•*])\s*/, "").trim())
+      .map((l) => normalizeBibliographyEntry(l).text)
       .filter(Boolean);
     if (lines.length === 0) return;
+    const nonEmptyExisting = bibliography.items.filter(
+      (i) => i.text.trim().length > 0
+    );
     onChangePaper({
       ...paper,
       bibliography: {
         ...bibliography,
         includeDaftarPustaka: true,
         items: [
-          ...bibliography.items,
+          ...nonEmptyExisting,
           ...lines.map((text) => ({ id: createId("bib"), text })),
         ],
       },

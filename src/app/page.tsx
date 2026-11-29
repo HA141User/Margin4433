@@ -7,9 +7,9 @@ import {
   ChevronDown,
   FilePlus2,
   BookOpenCheck,
-  FileText,
-  FileType2,
+  Download,
   AlertTriangle,
+  X,
 } from "lucide-react";
 import { PageSetupPopover } from "@/components/FormatSettingsBar";
 import { PaperPreview } from "@/components/PaperPreview";
@@ -85,16 +85,15 @@ function PaperWorkbench() {
   const [showSetupPopover, setShowSetupPopover] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showDocMenu, setShowDocMenu] = useState(false);
-  const [showExportMenu, setShowExportMenu] = useState(false);
   const [dismissedBanner, setDismissedBanner] = useState(false);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"editor" | "preview">("editor");
-  const [exportingType, setExportingType] = useState<"docx" | "pdf" | null>(
+  const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [toast, setToast] = useState<{ title: string; detail?: string } | null>(
     null
   );
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const docMenuRef = useRef<HTMLDivElement | null>(null);
-  const exportRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const updatePaper = (next: PaperDocument) => {
     setPaper(next);
@@ -103,17 +102,14 @@ function PaperWorkbench() {
       setStorageWarning(null);
     } catch {
       setStorageWarning(
-        "Penyimpanan draf otomatis di browser penuh (ukuran gambar terlalu besar). Ekspor naskah Anda ke .docx/.pdf agar tidak hilang saat halaman dimuat ulang."
+        "Penyimpanan draf otomatis di browser penuh (ukuran gambar terlalu besar). Ekspor naskah Anda ke .docx agar tidak hilang saat halaman dimuat ulang."
       );
     }
   };
 
   useEffect(() => {
-    if (!showExportMenu && !showDocMenu) return;
+    if (!showDocMenu) return;
     const handleOutside = (e: MouseEvent) => {
-      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
-        setShowExportMenu(false);
-      }
       if (
         docMenuRef.current &&
         !docMenuRef.current.contains(e.target as Node)
@@ -123,18 +119,25 @@ function PaperWorkbench() {
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [showExportMenu, showDocMenu]);
+  }, [showDocMenu]);
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => {
-      setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 3200);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = (title: string, detail?: string, durationMs = 3200) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ title, detail });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
   };
 
   const handleDownloadDocx = async () => {
-    setShowExportMenu(false);
-    setExportingType("docx");
+    setIsExportingDocx(true);
     try {
       const [{ generateDocxBlob }, { saveAs }] = await Promise.all([
         import("@/lib/exporters/docxExporter"),
@@ -142,33 +145,17 @@ function PaperWorkbench() {
       ]);
       const blob = await generateDocxBlob(paper);
       saveAs(blob, `${makeSafeFilename(paper.cover.title)}.docx`);
-      showToast("Berhasil mengekspor dokumen .docx");
+      showToast(
+        "Berhasil mengekspor dokumen .docx",
+        "Buka di Word lalu pilih Yes saat diminta Update Fields agar nomor halaman Daftar Isi terisi otomatis.",
+        7000
+      );
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Gagal mengekspor dokumen .docx"
       );
     } finally {
-      setExportingType(null);
-    }
-  };
-
-  const handleDownloadPdf = async () => {
-    setShowExportMenu(false);
-    setExportingType("pdf");
-    try {
-      const [{ generatePdfBlob }, { saveAs }] = await Promise.all([
-        import("@/lib/exporters/pdfExporter"),
-        import("file-saver"),
-      ]);
-      const blob = await generatePdfBlob(paper);
-      saveAs(blob, `${makeSafeFilename(paper.cover.title)}.pdf`);
-      showToast("Berhasil mengekspor dokumen cetak .pdf");
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : "Gagal mengekspor dokumen .pdf"
-      );
-    } finally {
-      setExportingType(null);
+      setIsExportingDocx(false);
     }
   };
 
@@ -297,67 +284,18 @@ function PaperWorkbench() {
             }
           />
 
-          {/* Unified Export Button */}
-          <div ref={exportRef} className="relative">
-            <button
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={showExportMenu}
-              disabled={exportingType !== null}
-              onClick={() => setShowExportMenu((v) => !v)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
-            >
-              <span>
-                {exportingType === "pdf"
-                  ? "Merender PDF..."
-                  : exportingType === "docx"
-                    ? "Menyusun DOCX..."
-                    : "Ekspor"}
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-            </button>
-
-            {showExportMenu && (
-              <div
-                role="menu"
-                className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handleDownloadPdf}
-                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
-                >
-                  <FileText className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
-                  <div>
-                    <div className="text-xs font-semibold text-zinc-900">
-                      Dokumen Cetak (.pdf)
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Siap kumpul, Daftar Isi & halaman akurat
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handleDownloadDocx}
-                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-zinc-100"
-                >
-                  <FileType2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-700" />
-                  <div>
-                    <div className="text-xs font-semibold text-zinc-900">
-                      Microsoft Word (.docx)
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Multi-section OOXML, dapat diedit ulang
-                    </div>
-                  </div>
-                </button>
-              </div>
-            )}
-          </div>
+          {/* Direct One-Click DOCX Export Button */}
+          <button
+            type="button"
+            disabled={isExportingDocx}
+            onClick={handleDownloadDocx}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>
+              {isExportingDocx ? "Menyusun .docx..." : "Ekspor .docx"}
+            </span>
+          </button>
         </div>
       </header>
 
@@ -442,12 +380,30 @@ function PaperWorkbench() {
         />
       )}
 
-      {toastMsg && (
+      {toast && (
         <div
           role="status"
-          className="fixed right-5 bottom-5 z-50 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-xs text-zinc-100 shadow-lg"
+          className="fixed right-5 bottom-5 z-50 flex max-w-sm items-start gap-2.5 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-zinc-100 shadow-lg"
         >
-          {toastMsg}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="font-mono text-xs font-medium">{toast.title}</div>
+            {toast.detail && (
+              <p className="text-[11px] leading-relaxed text-zinc-300">
+                {toast.detail}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label="Tutup notifikasi"
+            onClick={() => {
+              if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+              setToast(null);
+            }}
+            className="mt-0.5 shrink-0 rounded p-0.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

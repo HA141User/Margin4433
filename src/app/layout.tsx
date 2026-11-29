@@ -24,7 +24,7 @@ const tinos = Tinos({
 export const metadata: Metadata = {
   title: "AutoMakalah — Precision Academic Paper Workbench",
   description:
-    "Ruang kerja penyusun & pengatur format makalah akademik otomatis (Margin 4-4-3-3, Times New Roman 12pt, Spasi 1.5, Daftar Isi & Nomor Halaman Romawi/Arab). Ekspor ke DOCX & PDF.",
+    "Ruang kerja penyusun & pengatur format makalah akademik otomatis (Margin 4-4-3-3, Times New Roman 12pt, Spasi 1.5, Daftar Isi & Nomor Halaman Romawi/Arab). Ekspor ke Microsoft Word (.docx).",
 };
 
 export default function RootLayout({

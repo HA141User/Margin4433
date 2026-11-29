@@ -311,6 +311,27 @@ export function parseInlineRuns(input: string): InlineRun[] {
   return runs.length > 0 ? runs : [{ text: "" }];
 }
 
+export function sortBibliographyItems<T extends { text: string }>(
+  items: T[],
+  autoSortAlphabetical: boolean
+): T[] {
+  const nonEmpty = items.filter((i) => i.text.trim().length > 0);
+  if (!autoSortAlphabetical) return nonEmpty;
+
+  const isUrlLeading = (str: string) =>
+    /^(?:https?:\/\/|www\.)/i.test(str.replace(/^\*+/, "").trim());
+
+  return [...nonEmpty].sort((a, b) => {
+    const aUrl = isUrlLeading(a.text);
+    const bUrl = isUrlLeading(b.text);
+    if (aUrl !== bUrl) return aUrl ? 1 : -1;
+
+    const cleanA = a.text.replace(/^\*+/, "").trim();
+    const cleanB = b.text.replace(/^\*+/, "").trim();
+    return cleanA.localeCompare(cleanB, "id", { sensitivity: "base" });
+  });
+}
+
 export function createId(prefix = "id"): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }

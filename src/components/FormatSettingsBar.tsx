@@ -103,7 +103,7 @@ export function PageSetupPopover({
                 Spesifikasi Tata Letak Makalah
               </div>
               <div className="text-[11px] text-zinc-500">
-                Diterapkan serentak ke Editor, PDF, dan Microsoft Word
+                Diterapkan serentak ke Editor dan Dokumen Microsoft Word (.docx)
               </div>
             </div>
             <span className="font-mono text-[10px] font-medium text-zinc-400">

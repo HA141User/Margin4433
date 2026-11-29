@@ -31,6 +31,7 @@ import {
   formatSubSectionPrefix,
   normalizeListLevels,
   parseInlineRuns,
+  sortBibliographyItems,
 } from "@/lib/presets";
 import { ContentBlock, PaperDocument } from "@/types/paper";
 
@@ -282,14 +283,67 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       ],
     });
 
-  // --- SECTION 1: COVER PAGE ---
+  // --- SECTION 1: COVER PAGE (adaptive vertical spacing, safe against Page-2 overflow) ---
   const coverChildren: Array<Paragraph | Table> = [];
+  const validAuthors = cover.authors.filter(
+    (a) => a.name.trim() || a.nim.trim()
+  );
+  const instLines = [
+    cover.programStudy,
+    cover.faculty,
+    cover.university,
+    cover.city,
+    cover.year,
+  ].filter((l) => l.trim().length > 0);
+
+  const decodedCoverLogo = cover.logoDataUrl
+    ? decodeDataUrlImage(cover.logoDataUrl)
+    : null;
+  let coverLogoW = 0;
+  let coverLogoH = 0;
+  if (decodedCoverLogo) {
+    const logoSizeCm = cover.logoSizeCm ?? 5;
+    const maxBoxPx = Math.round((logoSizeCm / 2.54) * 96);
+    const scale = Math.min(
+      maxBoxPx / decodedCoverLogo.width,
+      maxBoxPx / decodedCoverLogo.height
+    );
+    coverLogoW = Math.max(1, Math.round(decodedCoverLogo.width * scale));
+    coverLogoH = Math.max(1, Math.round(decodedCoverLogo.height * scale));
+  }
+
+  const availableCoverHeightTwips =
+    pageSize.height - pageMargin.top - pageMargin.bottom;
+  const estTitleLines = Math.max(
+    1,
+    Math.ceil((cover.title || "JUDUL MAKALAH").trim().length / 36)
+  );
+  const estSubLines = cover.subtitle.trim()
+    ? Math.max(1, Math.ceil(cover.subtitle.trim().length / 48))
+    : 0;
+  const usedCoverTwips =
+    (cover.paperTypeLabel.trim() ? 760 : 0) +
+    (estTitleLines * 420 + 360) +
+    (estSubLines > 0 ? estSubLines * 320 + 360 : 0) +
+    (decodedCoverLogo ? Math.round((coverLogoH / 96) * 1440) + 600 : 480) +
+    (cover.courseName.trim() ? 380 : 0) +
+    (cover.lecturerName.trim() ? 600 : 0) +
+    (validAuthors.length > 0 ? 580 + validAuthors.length * 400 : 0) +
+    instLines.length * 360;
+
+  const extraCoverTwips = Math.max(
+    0,
+    availableCoverHeightTwips - usedCoverTwips - 1100
+  );
+  const gapBeforeCenterTwips = Math.round(extraCoverTwips * 0.28);
+  const gapAfterCenterTwips = Math.round(extraCoverTwips * 0.27);
+  const gapBeforeInstTwips = Math.floor(extraCoverTwips * 0.45);
 
   if (cover.paperTypeLabel.trim()) {
     coverChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 240, line: lineTwips },
+        spacing: { before: 80, after: 220, line: lineTwips },
         children: [
           new TextRun({
             text: cover.paperTypeLabel.trim().toUpperCase(),
@@ -305,7 +359,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
   coverChildren.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 120, after: 240, line: lineTwips },
+      spacing: { before: 80, after: 220, line: lineTwips },
       children: [
         new TextRun({
           text: (cover.title || "JUDUL MAKALAH").toUpperCase(),
@@ -321,38 +375,36 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     coverChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { after: 360, line: 276 },
+        spacing: { after: 320, line: 276 },
         children: makeInlineTextRuns(cover.subtitle.trim(), sizeHalfPt),
       })
     );
   }
 
-  if (cover.logoDataUrl) {
-    const logo = decodeDataUrlImage(cover.logoDataUrl);
-    if (logo) {
-      const logoSizeCm = cover.logoSizeCm ?? 5;
-      const maxBoxPx = Math.round((logoSizeCm / 2.54) * 96);
-      const scale = Math.min(maxBoxPx / logo.width, maxBoxPx / logo.height);
-      const logoW = Math.max(1, Math.round(logo.width * scale));
-      const logoH = Math.max(1, Math.round(logo.height * scale));
-      coverChildren.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 240, after: 360 },
-          children: [
-            new ImageRun({
-              type: logo.type,
-              data: logo.bytes,
-              transformation: { width: logoW, height: logoH },
-            }),
-          ],
-        })
-      );
-    }
+  if (decodedCoverLogo) {
+    coverChildren.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: {
+          before: 240 + gapBeforeCenterTwips,
+          after: 320 + gapAfterCenterTwips,
+        },
+        children: [
+          new ImageRun({
+            type: decodedCoverLogo.type,
+            data: decodedCoverLogo.bytes,
+            transformation: { width: coverLogoW, height: coverLogoH },
+          }),
+        ],
+      })
+    );
   } else {
     coverChildren.push(
       new Paragraph({
-        spacing: { before: 480, after: 480 },
+        spacing: {
+          before: 240 + gapBeforeCenterTwips,
+          after: 240 + gapAfterCenterTwips,
+        },
         children: [],
       })
     );
@@ -378,7 +430,7 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       coverChildren.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { after: 320, line: 276 },
+          spacing: { after: 280, line: 276 },
           children: [
             new TextRun({
               text: `Dosen Pengampu: ${cover.lecturerName.trim()}`,
@@ -391,14 +443,11 @@ export function buildDocxDocument(doc: PaperDocument): Document {
     }
   }
 
-  const validAuthors = cover.authors.filter(
-    (a) => a.name.trim() || a.nim.trim()
-  );
   if (validAuthors.length > 0) {
     coverChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 140 },
+        spacing: { before: 100, after: 140 },
         children: [
           new TextRun({
             text: "Disusun Oleh:",
@@ -410,47 +459,50 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       })
     );
 
-    const authorRows = validAuthors.map(
-      (a) =>
-        new TableRow({
-          children: [
-            new TableCell({
-              borders: noBorders(),
-              width: { size: 58, type: WidthType.PERCENTAGE },
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.LEFT,
-                  spacing: { after: 60 },
-                  children: [
-                    new TextRun({
-                      text: a.name.trim() || "-",
-                      font: FONT_FAMILY,
-                      size: sizeHalfPt,
-                    }),
-                  ],
-                }),
-              ],
-            }),
-            new TableCell({
-              borders: noBorders(),
-              width: { size: 42, type: WidthType.PERCENTAGE },
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  spacing: { after: 60 },
-                  children: [
-                    new TextRun({
-                      text: a.nim.trim() ? `(${a.nim.trim()})` : "",
-                      font: FONT_FAMILY,
-                      size: sizeHalfPt,
-                    }),
-                  ],
-                }),
-              ],
-            }),
-          ],
-        })
-    );
+    const authorRows = validAuthors.map((a) => {
+      const cleanAuthorName = parseInlineRuns(a.name.trim())
+        .map((r) => r.text)
+        .join("")
+        .trim();
+      return new TableRow({
+        children: [
+          new TableCell({
+            borders: noBorders(),
+            width: { size: 58, type: WidthType.PERCENTAGE },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.LEFT,
+                spacing: { after: 60 },
+                children: [
+                  new TextRun({
+                    text: cleanAuthorName || "-",
+                    font: FONT_FAMILY,
+                    size: sizeHalfPt,
+                  }),
+                ],
+              }),
+            ],
+          }),
+          new TableCell({
+            borders: noBorders(),
+            width: { size: 42, type: WidthType.PERCENTAGE },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                spacing: { after: 60 },
+                children: [
+                  new TextRun({
+                    text: a.nim.trim() ? `(${a.nim.trim()})` : "",
+                    font: FONT_FAMILY,
+                    size: sizeHalfPt,
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      });
+    });
 
     coverChildren.push(
       new Table({
@@ -464,34 +516,26 @@ export function buildDocxDocument(doc: PaperDocument): Document {
 
   coverChildren.push(
     new Paragraph({
-      spacing: { before: 640, after: 120 },
+      spacing: { before: 480 + gapBeforeInstTwips, after: 80 },
       children: [],
     })
   );
 
-  for (const instLine of [
-    cover.programStudy,
-    cover.faculty,
-    cover.university,
-    cover.city,
-    cover.year,
-  ]) {
-    if (instLine.trim()) {
-      coverChildren.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { after: 60, line: 276 },
-          children: [
-            new TextRun({
-              text: instLine.trim().toUpperCase(),
-              bold: true,
-              font: FONT_FAMILY,
-              size: sizeHalfPt,
-            }),
-          ],
-        })
-      );
-    }
+  for (const instLine of instLines) {
+    coverChildren.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 60, line: 276 },
+        children: [
+          new TextRun({
+            text: instLine.trim().toUpperCase(),
+            bold: true,
+            font: FONT_FAMILY,
+            size: sizeHalfPt,
+          }),
+        ],
+      })
+    );
   }
 
   const sections: ISectionOptions[] = [
@@ -704,20 +748,16 @@ export function buildDocxDocument(doc: PaperDocument): Document {
       })
     );
 
-    const entries = [...bibliography.items].filter((i) => i.text.trim());
-    if (bibliography.autoSortAlphabetical) {
-      entries.sort((a, b) =>
-        a.text
-          .replace(/^\*+/, "")
-          .localeCompare(b.text.replace(/^\*+/, ""), "id")
-      );
-    }
+    const entries = sortBibliographyItems(
+      bibliography.items,
+      bibliography.autoSortAlphabetical
+    );
 
     const hangingTwips = cmToTwips(1.27);
     for (const entry of entries) {
       items.push(
         new Paragraph({
-          alignment: AlignmentType.JUSTIFIED,
+          alignment: AlignmentType.LEFT,
           spacing: { line: 240, after: 160 },
           indent: { left: hangingTwips, hanging: hangingTwips },
           children: makeInlineTextRuns(entry.text, sizeHalfPt),

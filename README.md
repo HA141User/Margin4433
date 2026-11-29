@@ -6,7 +6,7 @@
 ![Vitest](https://img.shields.io/badge/Tested_with-Vitest-6E9F18?logo=vitest&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-18181B)
 
-**AutoMakalah** adalah aplikasi web *client-side* untuk menyusun struktur dan menyeragamkan format makalah akademik perguruan tinggi secara otomatis ke dalam dokumen **`.docx`** (Microsoft Word) dan **`.pdf`** siap kumpul — sepenuhnya berbasis aturan deterministik (*rule-based*), tanpa AI generatif.
+**AutoMakalah** adalah aplikasi web *client-side* untuk menyusun struktur dan menyeragamkan format makalah akademik perguruan tinggi secara otomatis ke dalam dokumen **`.docx`** (Microsoft Word) siap kumpul — sepenuhnya berbasis aturan deterministik (*rule-based*), tanpa AI generatif.
 
 ![Tampilan Ruang Kerja AutoMakalah](./docs/workbench-preview.png)
 
@@ -30,9 +30,8 @@ Mahasiswa kerap menghabiskan banyak waktu bukan pada substansi penulisan, melain
   - Preset standar margin kampus (`4-4-3-3`, `4-3-3-3`, `3-3-3-3`, atau ukuran kustom dalam `cm`).
   - Pergantian instan sistem penomoran sub-bab antara **Klasik (`A. → 1.`)** dan **Desimal (`1.1 → 1.1.1`)**.
   - Aturan posisi nomor halaman isi: **Standar Kampus** (kanan atas, namun halaman awal tiap BAB otomatis berpindah ke tengah bawah) atau **Tengah Bawah Semua Halaman**.
-- **Ekspor Ganda Murni di Browser (Zero Server Binary)**
+- **Ekspor OOXML Murni di Browser (Zero Server Binary)**
   - **Microsoft Word (`.docx`):** Dokumen OOXML *multi-section* asli dengan pengaturan `SectionBreak`, `titlePg` (*Different First Page*), `lowerRoman` & `decimal`, serta komponen `TableOfContents` resmi Word.
-  - **Dokumen Cetak (`.pdf`):** Render PDF vektor A4 *2-pass* menggunakan `pdfmake` dan font open-source **Tinos** (*metric-compatible* dengan Times New Roman) sehingga nomor halaman pada Daftar Isi tercetak akurat.
 
 ---
 
@@ -45,7 +44,6 @@ flowchart LR
     B --> D
     D --> E["Synced A4 Print Preview"]
     D --> F["OOXML Exporter (.docx)"]
-    D --> G["2-Pass Vector Exporter (.pdf)"]
 ```
 
 Seluruh pemrosesan dokumen berlangsung di peramban (*browser*) pengguna — tidak ada isi makalah yang dikirim atau disimpan ke server eksternal, serta draf tersimpan otomatis di `localStorage`.
@@ -58,15 +56,13 @@ Seluruh pemrosesan dokumen berlangsung di peramban (*browser*) pengguna — tida
 automakalah/
 ├── docs/
 │   └── workbench-preview.png       # Tangkapan layar antarmuka ruang kerja
-├── public/
-│   └── fonts/                      # Font Tinos (.ttf) berlisensi Apache 2.0 untuk mesin PDF
 ├── src/
 │   ├── __tests__/
-│   │   └── paperPipeline.test.ts   # Unit & round-trip test untuk parser, DOCX, dan PDF
+│   │   └── paperPipeline.test.ts   # Unit & round-trip test untuk parser dan DOCX
 │   ├── app/
 │   │   ├── globals.css             # Konfigurasi tema Tailwind v4 & font kertas
 │   │   ├── layout.tsx              # Root layout & pemuatan font aplikasi
-│   │   └── page.tsx                # Shell utama aplikasi & menu ekspor
+│   │   └── page.tsx                # Shell utama aplikasi & ekspor .docx
 │   ├── components/
 │   │   ├── BlockListEditor.tsx     # Editor aliran paragraf, daftar, tabel, dan gambar
 │   │   ├── FormatSettingsBar.tsx   # Popover pengaturan margin, spasi, dan penomoran
@@ -75,12 +71,11 @@ automakalah/
 │   │   └── SectionEditor.tsx       # Aliran naskah per bagian & navigasi cepat
 │   ├── lib/
 │   │   ├── exporters/
-│   │   │   ├── docxExporter.ts     # Generator OOXML multi-section (.docx)
-│   │   │   └── pdfExporter.ts      # Generator PDF A4 2-pass (.pdf)
+│   │   │   └── docxExporter.ts     # Generator OOXML multi-section (.docx)
 │   │   ├── parser/
 │   │   │   ├── docxImporter.ts     # Ekstraktor HTML semantik dari file .docx
 │   │   │   └── textClassifier.ts   # Mesin klasifikasi bagian makalah berbasis aturan
-│   │   ├── presets.ts              # Konversi satuan (cm/twips/pt) & preset kampus
+│   │   ├── presets.ts              # Konversi satuan (cm/twips) & preset kampus
 │   │   └── samplePaper.ts          # Draf awal & contoh naskah mentah untuk pengujian
 │   └── types/
 │       └── paper.ts                # Definisi tipe TypeScript untuk PaperDocument AST
@@ -130,4 +125,4 @@ Kontribusi berupa perbaikan *edge-case* parser naskah, penambahan preset pedoman
 
 ## Lisensi
 
-Didistribusikan di bawah [MIT License](./LICENSE). Berkas huruf **Tinos** di dalam `public/fonts/` didistribusikan di bawah [Apache License 2.0](./public/fonts/LICENSE-TINOS.txt).
+Didistribusikan di bawah [MIT License](./LICENSE).
